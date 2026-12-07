@@ -1,0 +1,274 @@
+package com.liro.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.liro.R
+import kotlin.math.exp
+
+/*
+ * Controles del reproductor, compartidos por el detalle y el mini-player.
+ * Los tamaños por defecto son los del detalle; el mini-player pasa los suyos.
+ */
+
+/**
+ * Espectro del audio: graves a la izquierda, agudos a la derecha. El análisis llega ~23 veces por segundo;
+ * cada frame las barras se acercan a él (suben rápido, caen suave), así se mueven sin saltos.
+ * En pausa se aplanan hasta quedar como una línea de puntos.
+ */
+@Composable
+fun Waveform(
+    levels: List<Float>,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    height: Dp = 48.dp,
+    gap: Dp = 4.dp,
+) {
+    val activity by animateFloatAsState(if (isPlaying) 1f else 0f, tween(500), label = "waveActivity")
+    val color = MaterialTheme.colorScheme.tertiary // Mint en oscuro, Mint oscurecido en claro
+    val target by rememberUpdatedState(levels)
+    var shown by remember { mutableStateOf(levels.toFloatArray()) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect // en pausa no llegan espectros nuevos: no hace falta animar
+        var last = 0L
+        while (true) withFrameNanos { now ->
+            val dt = if (last == 0L) 0f else (now - last) / 1e9f
+            last = now
+            val previous = shown
+            shown = FloatArray(target.size) { i ->
+                val from = previous.getOrElse(i) { 0f }
+                val to = target[i]
+                from + (to - from) * (1 - exp(-dt / if (to > from) RISE_SECONDS else FALL_SECONDS))
+            }
+        }
+    }
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        val bars = shown
+        if (bars.isEmpty()) return@Canvas
+        val gapPx = gap.toPx()
+        val barWidth = (size.width - gapPx * (bars.size - 1)) / bars.size
+        bars.forEachIndexed { i, level ->
+            val barHeight = maxOf(barWidth, level * activity * size.height)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(i * (barWidth + gapPx), (size.height - barHeight) / 2),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2),
+                alpha = 0.45f + 0.55f * level, // los picos brillan más
+            )
+        }
+    }
+}
+
+private const val RISE_SECONDS = 0.04f
+private const val FALL_SECONDS = 0.25f
+
+@Composable
+fun PlayPauseButton(
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    size: Dp = 72.dp,
+    iconSize: Dp = 32.dp,
+) {
+    val description = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play)
+    Surface(
+        onClick = onClick,
+        enabled = enabled && !isLoading,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { alpha = if (enabled) 1f else DISABLED_ALPHA }
+            .semantics { contentDescription = description },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = if (isLoading) null else isPlaying,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.7f)) togetherWith
+                        (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.7f))
+                },
+                label = "playPause",
+            ) { playing ->
+                when (playing) {
+                    null -> CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        strokeWidth = iconSize / 10,
+                        modifier = Modifier.size(iconSize * 7 / 8),
+                    )
+                    else -> Icon(
+                        painter = painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = null, // lo dice el botón
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Anterior/Siguiente: más pequeños y sin el relleno Mint, para que el play siga siendo el protagonista. */
+@Composable
+fun SkipButton(
+    icon: Int,
+    label: Int,
+    enabled: Boolean,
+    size: Dp = 52.dp,
+    iconSize: Dp = 26.dp,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    onClick: () -> Unit,
+) {
+    val description = stringResource(label)
+    val alpha by animateFloatAsState(if (enabled) 1f else DISABLED_ALPHA, tween(200), label = "skipAlpha")
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = color,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { this.alpha = alpha }
+            .semantics { contentDescription = description },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(iconSize))
+        }
+    }
+}
+
+/**
+ * Repetir / Avance automático: sin relleno, los más discretos de la fila. Encendido se tiñe del acento
+ * y muestra un punto debajo, para que el estado no dependa solo del color.
+ */
+@Composable
+fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, enabled: Boolean = true) {
+    val description = stringResource(label)
+    val color by animateColorAsState(
+        if (checked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+        tween(200),
+        label = "toggleColor",
+    )
+    val dot by animateFloatAsState(if (checked) 1f else 0f, tween(200), label = "toggleDot")
+    val alpha by animateFloatAsState(if (enabled) 1f else DISABLED_ALPHA, tween(200), label = "toggleAlpha")
+    IconToggleButton(
+        checked = checked,
+        onCheckedChange = { onToggle() },
+        enabled = enabled,
+        modifier = Modifier
+            .graphicsLayer { this.alpha = alpha }
+            .semantics { contentDescription = description },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            Canvas(Modifier.size(4.dp).offset(y = 17.dp)) {
+                drawCircle(color, alpha = dot, radius = size.minDimension / 2 * dot)
+            }
+        }
+    }
+}
+
+/**
+ * Barra de progreso con los tiempos. Mientras se arrastra, el tiempo sigue al dedo; la canción salta al soltar.
+ * [compact] (mini-player) pone los tiempos a los lados de la barra en vez de debajo, para no sumar alto.
+ */
+@Composable
+fun Progress(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val known = durationMs > 0
+    val fraction = dragging ?: if (known) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val description = stringResource(R.string.player_progress)
+    val time = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val elapsed = formatDuration(if (known) (fraction * durationMs).toLong() else positionMs)
+    val total = if (known) formatDuration(durationMs) else ""
+    val slider = @Composable { sliderModifier: Modifier ->
+        Slider(
+            value = fraction,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let { onSeek((it * durationMs).toLong()) }
+                dragging = null
+            },
+            enabled = known,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primaryContainer, // Mint como relleno en los dos temas
+                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = sliderModifier.semantics { contentDescription = description },
+        )
+    }
+    if (compact) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(elapsed, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            slider(Modifier.weight(1f).padding(horizontal = 10.dp))
+            Text(total, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else {
+        Column(modifier) {
+            slider(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth()) {
+                Text(elapsed, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(total, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+const val DISABLED_ALPHA = 0.38f

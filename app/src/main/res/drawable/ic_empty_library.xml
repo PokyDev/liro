@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biblioteca vacía: estante con dos libros, un hueco en planos (fillAlpha bajo) y una flecha de descarga. Monocromo: lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6" android:pathData="M12,103 H108" />
+    <path android:fillColor="#FF000000" android:pathData="M18,100 V43 A3,3 0 0 1 21,40 H31 A3,3 0 0 1 34,43 V100 Z
+        M38,100 V31 A3,3 0 0 1 41,28 H51 A3,3 0 0 1 54,31 V100 Z" />
+    <path android:fillAlpha="0.3" android:fillColor="#FF000000" android:pathData="M58,100 V51 A3,3 0 0 1 61,48 H69 A3,3 0 0 1 72,51 V100 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="8" android:pathData="M94,24 V64 M82,52 L94,64 L106,52" />
+</vector>

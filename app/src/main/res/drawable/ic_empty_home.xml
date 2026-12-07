@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Inicio vacío: una corchea. Monocromo: lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <!-- Cabeza: elipse inclinada como en la notación -->
+    <group android:rotation="-20" android:pivotX="46" android:pivotY="88">
+        <path android:fillColor="#FF000000" android:pathData="M27,88 A19,14 0 1 0 65,88 A19,14 0 1 0 27,88 Z" />
+    </group>
+    <!-- Plica y corchete -->
+    <path android:fillColor="#FF000000" android:pathData="M57,84 V20 A4,4 0 0 1 61,16 A4,4 0 0 1 65,20 V84 Z
+        M65,16 C65,34 90,40 88,64 C87,72 83,78 79,82 C83,68 82,52 65,46 Z" />
+</vector>

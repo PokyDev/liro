@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Buscar: lupa que enfoca una onda de sonido. Lo que queda fuera de la lente, en planos (strokeAlpha bajo). Monocromo: lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M20,50 A32,32 0 1 0 84,50 A32,32 0 1 0 20,50 Z M28,50 A24,24 0 1 0 76,50 A24,24 0 1 0 28,50 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="12" android:pathData="M77,75 L102,100" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="5" android:pathData="M40,44 V56 M48,38 V62 M56,41 V59 M64,46 V54" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="5" android:strokeAlpha="0.3" android:pathData="M8,46 V54 M14,42 V58 M92,42 V58 M100,46 V54" />
+</vector>

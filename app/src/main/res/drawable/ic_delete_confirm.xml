@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ¿Eliminar?: un bote de basura entre ¿ y ? (los mismos de ic_download_confirm). Trazo algo más fino para que quepa. Lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M8,7.5 H16 M10.5,7.5 V5.5 H13.5 V7.5 M9,7.5 L9.7,18.5 H14.3 L15,7.5 M12,10.5 V15.5" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M17.8,8 C17.8,6.3 19,5.2 20.3,5.2 C21.7,5.2 22.6,6.3 22.6,7.6 C22.6,9.6 20.2,10 20.2,12.6 V13.4 M20.2,17.6 V17.7" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M6.2,16 C6.2,17.7 5,18.8 3.7,18.8 C2.3,18.8 1.4,17.7 1.4,16.4 C1.4,14.4 3.8,14 3.8,11.4 V10.6 M3.8,6.4 V6.3" />
+</vector>

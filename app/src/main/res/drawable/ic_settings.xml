@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Engranaje de ocho dientes (Ajustes). Trazo de 2 con extremos redondeados, como el resto de iconos de la app. Lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M10.35,4.89 L10.44,2.63 L13.56,2.63 L13.65,4.89 L15.86,5.81 L17.52,4.27 L19.73,6.48 L18.19,8.14 L19.11,10.35 L21.37,10.44 L21.37,13.56 L19.11,13.65 L18.19,15.86 L19.73,17.52 L17.52,19.73 L15.86,18.19 L13.65,19.11 L13.56,21.37 L10.44,21.37 L10.35,19.11 L8.14,18.19 L6.48,19.73 L4.27,17.52 L5.81,15.86 L4.89,13.65 L2.63,13.56 L2.63,10.44 L4.89,10.35 L5.81,8.14 L4.27,6.48 L6.48,4.27 L8.14,5.81 Z" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12 Z" />
+</vector>

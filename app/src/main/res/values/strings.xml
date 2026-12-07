@@ -1,0 +1,82 @@
+<resources>
+    <string name="app_name">Liro</string>
+
+    <!-- Header -->
+    <string name="theme_to_light">Cambiar a tema claro</string>
+    <string name="theme_to_dark">Cambiar a tema oscuro</string>
+    <string name="back">Volver</string>
+
+    <!-- Pestañas: la barra solo muestra iconos, estos textos son para TalkBack -->
+    <string name="tab_home">Inicio</string>
+    <string name="tab_search">Buscar</string>
+    <string name="tab_library">Biblioteca</string>
+
+    <!-- EmptyStates -->
+    <string name="home_empty_title">EN SILENCIO</string>
+    <string name="home_empty_message">Aquí verás lo último que escuchaste y música para descubrir.</string>
+    <string name="search_empty_title">BUSCA TU MÚSICA</string>
+    <string name="search_empty_message">Toca la lupa de arriba y escribe el nombre de una canción o de un artista.</string>
+    <string name="search_empty_message_typing">Escribe el nombre de una canción o de un artista.</string>
+
+    <!-- Buscar -->
+    <string name="search_open">Buscar canciones</string>
+    <string name="search_close">Cerrar búsqueda</string>
+    <string name="search_placeholder">Canción o artista</string>
+    <string name="search_no_results_title">SIN RESULTADOS</string>
+    <string name="search_no_results_message">No encontramos nada para «%1$s». Prueba con otro nombre.</string>
+    <string name="search_error_title">SIN CONEXIÓN</string>
+    <string name="search_error_message">No pudimos buscar. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="search_load_more">Cargar más</string>
+    <string name="retry">Reintentar</string>
+    <plurals name="views">
+        <item quantity="one">%1$s vista</item>
+        <item quantity="many">%1$s vistas</item>
+        <item quantity="other">%1$s vistas</item>
+    </plurals>
+    <plurals name="likes">
+        <item quantity="one">%1$s me gusta</item>
+        <item quantity="many">%1$s me gusta</item>
+        <item quantity="other">%1$s me gusta</item>
+    </plurals>
+
+    <!-- Reproductor -->
+    <string name="player_play">Reproducir</string>
+    <string name="player_pause">Pausar</string>
+    <string name="player_previous">Canción anterior</string>
+    <string name="player_next">Canción siguiente</string>
+    <string name="player_repeat">Repetir canción</string>
+    <string name="player_auto_next">Pasar a la siguiente al terminar</string>
+    <string name="player_progress">Progreso de la canción</string>
+    <string name="player_error">No pudimos reproducir esta canción.</string>
+    <string name="player_close">Cerrar reproductor</string>
+    <string name="player_expand">Abrir reproductor</string>
+
+    <!-- Notificación del reproductor -->
+    <string name="notification_channel">Reproducción</string>
+    <string name="player_mode_once">Modo: parar al terminar. Toca para cambiar</string>
+    <string name="player_mode_repeat">Modo: repetir canción. Toca para cambiar</string>
+    <string name="player_mode_auto_next">Modo: pasar a la siguiente. Toca para cambiar</string>
+
+    <!-- Descargas: el botón se confirma con un segundo toque. Estos textos son para TalkBack. -->
+    <string name="download">Descargar</string>
+    <string name="download_confirm">Toca otra vez para confirmar la descarga</string>
+    <string name="download_queued">En cola para descargar</string>
+    <string name="download_running">Descargando</string>
+    <string name="download_done">Descargada, disponible sin conexión</string>
+    <string name="download_failed">No se pudo descargar. Toca dos veces para reintentar</string>
+    <string name="download_channel">Descargas</string>
+    <string name="download_notification">Descargando «%1$s»</string>
+    <string name="download_cancel">Cancelar descarga</string>
+    <string name="delete_download">Eliminar descarga</string>
+    <string name="delete_confirm">Toca otra vez para eliminar</string>
+
+    <string name="library_empty_title">SIN DESCARGAS</string>
+    <string name="library_empty_message">Descarga canciones desde Buscar y escúchalas aquí sin conexión.</string>
+    <string name="library_folder">Carpeta privada de Liro</string>
+    <string name="library_storage_songs">Canciones · %1$s</string>
+    <string name="library_storage_free">%1$s libres de %2$s</string>
+
+    <string name="settings">Ajustes</string>
+    <string name="settings_empty_title">AJUSTES</string>
+    <string name="settings_empty_message">Tema, calidad de audio y actualizaciones llegarán pronto.</string>
+</resources>

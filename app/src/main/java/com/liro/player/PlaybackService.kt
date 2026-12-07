@@ -1,0 +1,247 @@
+package com.liro.player
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.liro.MainActivity
+import com.liro.R
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+
+/**
+ * Dueño del reproductor: la música sigue con la app cerrada y se controla desde la notificación, la pantalla de bloqueo
+ * y los auriculares. La cola es la playlist de ExoPlayer; la UI la llena con su lista (hoy, los resultados de búsqueda).
+ * Notificación: ⏮ ⏯ ⏭ + Modo y Cerrar. Sin lista, Anterior/Siguiente desaparecen dejando su hueco.
+ */
+@OptIn(UnstableApi::class)
+@AndroidEntryPoint
+class PlaybackService : MediaSessionService() {
+
+    @Inject lateinit var analyzer: SpectrumAnalyzer
+    @Inject lateinit var resolver: StreamResolver
+
+    private lateinit var exoPlayer: ExoPlayer
+    private var session: MediaSession? = null
+    private var mode = PlaybackMode.ONCE
+    /** Canción que ya se volvió a resolver tras un 403: solo se reintenta una vez. */
+    private var retried403: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelName(R.string.notification_channel)
+                .build()
+                .apply { setSmallIcon(R.drawable.ic_notification) },
+        )
+        exoPlayer = buildExoPlayer().apply { addListener(PlayerEvents()) }
+        // Tocar la notificación abre la app con el detalle de la canción, como tocar el mini-player.
+        val openPlayer = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_PLAYER, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, QueuePlayer(exoPlayer))
+            .setCallback(SessionCallback())
+            .setSessionActivity(openPlayer)
+            .build()
+        applyMode(PlaybackMode.ONCE)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onDestroy() {
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        super.onDestroy()
+    }
+
+    private fun buildExoPlayer(): ExoPlayer {
+        // El "oído" de las ondas: analiza el audio decodificado que suena.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(TeeAudioProcessor(analyzer))).build()
+        }
+        return ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolver.dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true) // pausa al desconectar los auriculares
+            // Empieza a sonar con 1 s de audio (2,5 s por defecto): en audio progresivo eso llega casi al instante.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                    )
+                    .build(),
+            )
+            .build()
+    }
+
+    /** Repetir y Avance automático se excluyen, por eso son un solo modo. Se publica a la UI en las extras de la sesión. */
+    private fun applyMode(newMode: PlaybackMode) {
+        mode = newMode
+        exoPlayer.repeatMode = if (newMode == PlaybackMode.REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        exoPlayer.pauseAtEndOfMediaItems = newMode == PlaybackMode.ONCE
+        val session = session ?: return
+        session.setSessionExtras(
+            Bundle().apply {
+                // Sin anterior/siguiente su hueco queda vacío: los demás botones no cambian de sitio.
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
+                putString(KEY_MODE, newMode.name)
+            },
+        )
+        session.setMediaButtonPreferences(listOf(modeButton(newMode), closeButton()))
+    }
+
+    private fun modeButton(mode: PlaybackMode): CommandButton {
+        val (icon, label) = when (mode) {
+            PlaybackMode.ONCE -> R.drawable.ic_mode_once to R.string.player_mode_once
+            PlaybackMode.REPEAT -> R.drawable.ic_repeat to R.string.player_mode_repeat
+            PlaybackMode.AUTO_NEXT -> R.drawable.ic_auto_next to R.string.player_mode_auto_next
+        }
+        return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(icon)
+            .setDisplayName(getString(label))
+            .setSessionCommand(SessionCommand(ACTION_MODE, Bundle.EMPTY))
+            .build()
+    }
+
+    private fun closeButton() = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+        .setCustomIconResId(R.drawable.ic_close)
+        .setDisplayName(getString(R.string.player_close))
+        .setSessionCommand(SessionCommand(ACTION_CLOSE, Bundle.EMPTY))
+        .build()
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(SessionCommand(ACTION_MODE, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_CLOSE, Bundle.EMPTY))
+                        .build(),
+                )
+                .build()
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                // La UI elige el modo; el botón de la notificación (sin argumentos) pasa al siguiente.
+                ACTION_MODE -> applyMode(
+                    args.getString(KEY_MODE)?.let(PlaybackMode::valueOf) ?: mode.next(hasQueue = exoPlayer.mediaItemCount > 1),
+                )
+                ACTION_CLOSE -> session.player.stop()
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        // Los MediaItem llegan de la UI con la URL de la canción como id; StreamResolver la cambia por la de audio al abrirla.
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> =
+            Futures.immediateFuture(mediaItems.map { it.buildUpon().setUri(it.mediaId).build() }.toMutableList())
+    }
+
+    private inner class PlayerEvents : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Sin modo, la canción para al terminar y vuelve al principio: Play la repite, no salta a la siguiente.
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                exoPlayer.seekTo(exoPlayer.currentMediaItemIndex, 0)
+            }
+        }
+
+        /** Un 403 suele ser una URL caducada o rechazada: se resuelve otra vez y se sigue en el mismo punto (una vez por canción). */
+        override fun onPlayerError(error: PlaybackException) {
+            val songUrl = exoPlayer.currentMediaItem?.mediaId ?: return
+            val is403 = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 403
+            if (is403 && retried403 != songUrl) {
+                retried403 = songUrl
+                resolver.invalidate(songUrl)
+                exoPlayer.prepare()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_MODE = "liro.MODE"
+        const val ACTION_CLOSE = "liro.CLOSE"
+        const val KEY_MODE = "liro.mode"
+    }
+}
+
+/**
+ * Anterior/Siguiente van siempre a otra canción de la cola; sin una a la que ir, no están disponibles
+ * (la notificación y la pantalla de bloqueo los ocultan). Parar = cerrar: también al deslizar la notificación.
+ */
+@OptIn(UnstableApi::class)
+private class QueuePlayer(player: Player) : ForwardingPlayer(player) {
+    override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+        .removeIf(Player.COMMAND_SEEK_TO_PREVIOUS, !hasPreviousMediaItem())
+        .removeIf(Player.COMMAND_SEEK_TO_NEXT, !hasNextMediaItem())
+        .build()
+
+    override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    override fun seekToPrevious() = seekToPreviousMediaItem()
+
+    override fun seekToNext() = seekToNextMediaItem()
+
+    override fun stop() {
+        super.stop()
+        clearMediaItems()
+    }
+}
+
+/** Repetir y Avance automático se excluyen: el botón Modo de la notificación los recorre en este orden. */
+enum class PlaybackMode {
+    ONCE, REPEAT, AUTO_NEXT;
+
+    /** Sin cola, Avance automático no tendría a dónde ir y se salta. */
+    fun next(hasQueue: Boolean): PlaybackMode = when (this) {
+        ONCE -> REPEAT
+        REPEAT -> if (hasQueue) AUTO_NEXT else ONCE
+        AUTO_NEXT -> ONCE
+    }
+}
