@@ -31,10 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.liro.R
+import com.liro.player.SpectrumAnalyzer
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
 import kotlin.math.exp
 
 /*
@@ -64,7 +68,8 @@ import kotlin.math.exp
  */
 @Composable
 fun Waveform(
-    levels: List<Float>,
+    /** Se lee en cada frame, nunca al componer: un espectro nuevo solo redibuja. Vacía = oculta: el bucle se detiene. */
+    levels: () -> List<Float>,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     height: Dp = 48.dp,
@@ -72,28 +77,34 @@ fun Waveform(
 ) {
     val activity by animateFloatAsState(if (isPlaying) 1f else 0f, tween(500), label = "waveActivity")
     val color = MaterialTheme.colorScheme.tertiary // Mint en oscuro, Mint oscurecido en claro
-    val target by rememberUpdatedState(levels)
-    var shown by remember { mutableStateOf(levels.toFloatArray()) }
+    // Un solo array mutado en cada frame; `frame` solo lo lee el dibujo, así cambiarlo redibuja sin recomponer.
+    val shown = remember { levels().let { start -> FloatArray(SpectrumAnalyzer.BAND_COUNT) { start.getOrElse(it) { 0f } } } }
+    var frame by remember { mutableIntStateOf(0) }
     LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect // en pausa no llegan espectros nuevos: no hace falta animar
-        var last = 0L
-        while (true) withFrameNanos { now ->
-            val dt = if (last == 0L) 0f else (now - last) / 1e9f
-            last = now
-            val previous = shown
-            shown = FloatArray(target.size) { i ->
-                val from = previous.getOrElse(i) { 0f }
-                val to = target[i]
-                from + (to - from) * (1 - exp(-dt / if (to > from) RISE_SECONDS else FALL_SECONDS))
+        snapshotFlow { levels().isNotEmpty() }.collectLatest { visible ->
+            if (!visible) return@collectLatest
+            var last = 0L
+            while (true) withFrameNanos { now ->
+                val dt = if (last == 0L) 0f else (now - last) / 1e9f
+                last = now
+                val target = levels()
+                var moved = false
+                for (i in shown.indices) {
+                    val from = shown[i]
+                    val to = target.getOrElse(i) { 0f }
+                    shown[i] = from + (to - from) * (1 - exp(-dt / if (to > from) RISE_SECONDS else FALL_SECONDS))
+                    if (abs(shown[i] - from) > SETTLED) moved = true
+                }
+                if (moved) frame++
             }
         }
     }
     Canvas(modifier.fillMaxWidth().height(height)) {
-        val bars = shown
-        if (bars.isEmpty()) return@Canvas
+        frame // suscribe el dibujo a cada frame animado
         val gapPx = gap.toPx()
-        val barWidth = (size.width - gapPx * (bars.size - 1)) / bars.size
-        bars.forEachIndexed { i, level ->
+        val barWidth = (size.width - gapPx * (shown.size - 1)) / shown.size
+        shown.forEachIndexed { i, level ->
             val barHeight = maxOf(barWidth, level * activity * size.height)
             drawRoundRect(
                 color = color,
@@ -108,6 +119,7 @@ fun Waveform(
 
 private const val RISE_SECONDS = 0.04f
 private const val FALL_SECONDS = 0.25f
+private const val SETTLED = 0.002f // por debajo, ningún píxel cambia: no se redibuja
 
 @Composable
 fun PlayPauseButton(
@@ -223,7 +235,8 @@ fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, en
  */
 @Composable
 fun Progress(
-    positionMs: Long,
+    /** Se lee aquí dentro: cada posición nueva recompone solo la barra. */
+    positionMs: () -> Long,
     durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -231,6 +244,7 @@ fun Progress(
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val known = durationMs > 0
+    val positionMs = positionMs()
     val fraction = dragging ?: if (known) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val description = stringResource(R.string.player_progress)
     val time = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")

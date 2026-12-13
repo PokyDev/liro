@@ -1,5 +1,6 @@
 package com.liro.ui.feature.player
 
+import com.liro.model.MiniPlayerLayout
 import com.liro.model.Song
 import com.liro.model.SongDetails
 
@@ -22,6 +23,8 @@ data class PlayerUiState(
     val hasNext: Boolean = false,
     /** La canción está en una lista: el avance automático tiene a dónde ir. */
     val canAutoNext: Boolean = false,
+    /** Modo y posición del mini-player; null hasta leerlos de DataStore (así no aparece en un sitio y salta a otro). */
+    val miniPlayer: MiniPlayerLayout? = null,
 )
 
 sealed interface DetailsState {

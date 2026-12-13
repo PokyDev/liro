@@ -12,11 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ripple
@@ -73,16 +74,16 @@ fun SpotlightNavigationBar(
         Row(
             Modifier
                 // Sin el inset del teclado: al escribir, el teclado tapa la barra en vez de empujarla hacia arriba.
-                // Sin systemBars: MainActivity las oculta y su inset solo existe en el primer frame (la barra saltaba al abrir).
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                )
                 .fillMaxWidth()
                 .height(72.dp)
                 .drawBehind { drawSpotlight(spot.value, spot.velocity, icons.size, light) }
                 .selectableGroup(),
         ) {
             icons.forEachIndexed { index, icon ->
-                // 1 justo bajo el foco, 0 a una ranura o más: el icono se enciende cuando la luz le pasa por encima.
-                val glow = 1f - abs(spot.value - index).coerceAtMost(1f)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -96,10 +97,11 @@ fun SpotlightNavigationBar(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
+                    TintedIcon(
                         painter = painterResource(icon),
                         contentDescription = labels[index],
-                        tint = lerp(unlit, lit, glow),
+                        // 1 justo bajo el foco, 0 a una ranura o más: el icono se enciende cuando la luz le pasa por encima.
+                        tint = { lerp(unlit, lit, 1f - abs(spot.value - index).coerceAtMost(1f)) },
                         modifier = Modifier.size(26.dp),
                     )
                 }

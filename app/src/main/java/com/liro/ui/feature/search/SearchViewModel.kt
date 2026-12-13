@@ -2,6 +2,8 @@ package com.liro.ui.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liro.data.repository.ChartRepository
+import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SongRepository
 import com.liro.model.Song
 import com.liro.model.SongPage
@@ -27,7 +29,11 @@ import javax.inject.Inject
  */
 @OptIn(FlowPreview::class)
 @HiltViewModel
-class SearchViewModel @Inject constructor(private val repository: SongRepository) : ViewModel() {
+class SearchViewModel @Inject constructor(
+    private val repository: SongRepository,
+    listening: ListeningRepository,
+    private val charts: ChartRepository,
+) : ViewModel() {
 
     // La query se actualiza al instante (el campo de texto la lee de aquí); la búsqueda va detrás.
     private val _uiState = MutableStateFlow(SearchUiState())
@@ -42,6 +48,9 @@ class SearchViewModel @Inject constructor(private val repository: SongRepository
     private var loadMoreJob: Job? = null
 
     init {
+        viewModelScope.launch { listening.recent.collect { recent -> updateHome { it.copy(recent = recent) } } }
+        viewModelScope.launch { charts.chart.collect { chart -> updateHome { it.copy(chart = chart) } } }
+        refreshChart()
         viewModelScope.launch {
             val query = _uiState.map { it.query.trim() }
                 .distinctUntilChanged()
@@ -72,7 +81,7 @@ class SearchViewModel @Inject constructor(private val repository: SongRepository
     /** La X: todo vuelve a como estaba al entrar. */
     fun onCloseSearch() {
         loadMoreJob?.cancel()
-        _uiState.value = SearchUiState()
+        _uiState.update { SearchUiState(home = it.home) }
     }
 
     /** Salir de la pestaña recoge el campo, pero conserva lo buscado para cuando vuelvas. */
@@ -113,6 +122,21 @@ class SearchViewModel @Inject constructor(private val repository: SongRepository
     )
 
     private fun setResults(results: SearchResults) = _uiState.update { it.copy(results = results) }
+
+    private fun updateHome(change: (SearchHome) -> SearchHome) = _uiState.update { it.copy(home = change(it.home)) }
+
+    /** Una vez por apertura de la app (el ViewModel vive con la Activity). Sin red, queda el ranking guardado. */
+    private fun refreshChart() = viewModelScope.launch {
+        updateHome { it.copy(isChartLoading = true) }
+        try {
+            charts.refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e.printStackTrace() // en logcat (System.err): si YouTube cambia algo, aquí se ve por qué
+        }
+        updateHome { it.copy(isChartLoading = false) }
+    }
 
     private companion object {
         const val MIN_QUERY_LENGTH = 2

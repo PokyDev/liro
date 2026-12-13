@@ -163,6 +163,7 @@ private const val KEY_DURATION = "liro.duration"
 private const val KEY_THUMBNAIL = "liro.thumbnail"
 private const val KEY_VIEWS = "liro.views"
 private const val KEY_ARTWORK = "liro.artwork"
+private const val KEY_LOCAL_ARTWORK = "liro.localArtwork"
 
 /** El id es la URL de la canción; lo demás viaja en los metadatos para reconstruir la [Song] al volver a la app. */
 internal fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
@@ -171,13 +172,14 @@ internal fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
         MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
-            .setArtworkUri((artworkUrl ?: thumbnailUrl)?.toUri())
+            .setArtworkUri(shownArtwork?.toUri())
             .setExtras(
                 bundleOf(
                     KEY_DURATION to durationSeconds,
                     KEY_THUMBNAIL to thumbnailUrl,
                     KEY_VIEWS to viewCount,
                     KEY_ARTWORK to artworkUrl,
+                    KEY_LOCAL_ARTWORK to localArtwork,
                 ),
             )
             .build(),
@@ -194,5 +196,6 @@ internal fun MediaItem.toSong(): Song {
         thumbnailUrl = extras?.getString(KEY_THUMBNAIL),
         viewCount = extras?.getLong(KEY_VIEWS, -1) ?: -1,
         artworkUrl = extras?.getString(KEY_ARTWORK),
+        localArtwork = extras?.getString(KEY_LOCAL_ARTWORK),
     )
 }

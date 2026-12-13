@@ -3,9 +3,11 @@ package com.liro.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -34,7 +37,7 @@ import com.liro.R
 import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
 
-private val ThumbnailShape = RoundedCornerShape(8.dp)
+internal val ThumbnailShape = RoundedCornerShape(8.dp)
 
 /** Fila de canción: portada, título, artista y "vistas · duración". Toda la fila es el área táctil; [trailing] (p. ej. descargar) tiene la suya. */
 @Composable
@@ -43,16 +46,26 @@ fun SongItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    /** Antes de la portada (p. ej. el puesto en el top). Trae su propio espacio con la portada, para poder animarlo. */
+    leading: (@Composable () -> Unit)? = null,
+    /** Encima de la portada (p. ej. la marca de seleccionada): no ocupa ancho, así la fila no se mueve. */
+    artworkOverlay: (@Composable BoxScope.() -> Unit)? = null,
+    /** Margen con los bordes (la Biblioteca usa el de su tarjeta de almacenamiento). */
+    edgePadding: Dp = 20.dp,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             // Con botón al final, su icono queda alineado con los del header (a 20 dp del borde).
-            .padding(start = 20.dp, end = if (trailing != null) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = edgePadding, end = if (trailing != null) 8.dp else edgePadding, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(song.thumbnailUrl, Modifier.size(56.dp).clip(ThumbnailShape))
+        leading?.invoke()
+        Box(Modifier.size(56.dp).clip(ThumbnailShape), contentAlignment = Alignment.Center) {
+            Artwork(song.shownThumbnail, Modifier.fillMaxSize())
+            artworkOverlay?.invoke(this)
+        }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(

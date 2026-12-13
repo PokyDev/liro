@@ -13,7 +13,6 @@ import javax.inject.Singleton
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.max
@@ -36,6 +35,7 @@ class SpectrumAnalyzer @Inject constructor() : TeeAudioProcessor.AudioBufferSink
     private val mono = FloatArray(FFT_SIZE)
     private val re = FloatArray(FFT_SIZE)
     private val im = FloatArray(FFT_SIZE)
+    private val db = FloatArray(BAND_COUNT) // reutilizado: el hilo de audio no crea basura por espectro
     private var filled = 0
     private var channels = 0
     private var binHz = 0f
@@ -64,12 +64,12 @@ class SpectrumAnalyzer @Inject constructor() : TeeAudioProcessor.AudioBufferSink
                     im[i] = 0f
                 }
                 fft(re, im)
-                val db = bandDb(re, im, edges, binHz)
+                bandDb(re, im, edges, binHz, db)
                 // Ganancia automática: el techo sigue al pico reciente de la canción y baja despacio, así una balada
                 // y un tema de rock llenan las barras cada uno según su propia dinámica.
                 peakDb = max(db.max(), peakDb - PEAK_FALL_DB)
                 val floor = peakDb - RANGE_DB
-                _levels.value = db.map { ((it - floor) / RANGE_DB).coerceIn(0f, 1f) }
+                _levels.value = List(BAND_COUNT) { ((db[it] - floor) / RANGE_DB).coerceIn(0f, 1f) }
                 filled = 0
             }
         }
@@ -98,17 +98,21 @@ internal fun bandEdges(sampleRateHz: Int, fftSize: Int): IntArray {
  * Pico de cada banda en dB. La música tiene mucha más energía en graves:
  * la inclinación por octava evita que los agudos se queden siempre abajo.
  */
-private fun bandDb(re: FloatArray, im: FloatArray, edges: IntArray, binHz: Float): List<Float> {
+private fun bandDb(re: FloatArray, im: FloatArray, edges: IntArray, binHz: Float, out: FloatArray) {
     val reference = re.size / 4f // pico de una senoidal a escala completa con ventana de Hann
     val lastBin = re.size / 2
-    return List(edges.size - 1) { band ->
+    for (band in 0 until edges.size - 1) {
         val lo = min(edges[band], lastBin - 1)
         val hi = min(edges[band + 1], lastBin).coerceAtLeast(lo + 1)
-        var peak = 0f
-        for (k in lo until hi) peak = max(peak, hypot(re[k], im[k]))
-        if (peak <= 0f) return@List SILENCE_DB
-        val centerHz = sqrt(lo.toFloat() * hi) * binHz
-        20 * log10(peak / reference) + TILT_DB_PER_OCTAVE * log2(centerHz / 1000f)
+        // Se comparan cuadrados y se saca una sola raíz por banda (hypot es lento en Android).
+        var peakSq = 0f
+        for (k in lo until hi) peakSq = max(peakSq, re[k] * re[k] + im[k] * im[k])
+        out[band] = if (peakSq <= 0f) {
+            SILENCE_DB
+        } else {
+            val centerHz = sqrt(lo.toFloat() * hi) * binHz
+            20 * log10(sqrt(peakSq) / reference) + TILT_DB_PER_OCTAVE * log2(centerHz / 1000f)
+        }
     }
 }
 

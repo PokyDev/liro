@@ -1,10 +1,12 @@
 package com.liro.data.local.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** Canción descargada: el audio y la portada viven en filesDir, los datos aquí. */
-@Entity(tableName = "songs")
+@Entity(tableName = "songs", indices = [Index("folderId")])
 data class SongEntity(
     /** Página de YouTube de la canción: la misma clave que usa el reproductor. */
     @PrimaryKey val url: String,
@@ -20,4 +22,6 @@ data class SongEntity(
     val thumbnailUrl: String?,
     val artworkUrl: String?,
     val downloadedAt: Long,
+    /** Carpeta de la Biblioteca donde está; 0 = la raíz. Lo descargado cae en la raíz. */
+    @ColumnInfo(defaultValue = "0") val folderId: Long = 0,
 )

@@ -1,20 +1,16 @@
 package com.liro.ui.feature.player
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,9 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +31,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,11 +47,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liro.R
@@ -75,6 +73,8 @@ import com.liro.ui.theme.LiroTheme
 
 @Composable
 fun PlayerRoute(
+    /** Fuera de pantalla sigue compuesto (así abre sin componer): no lee el espectro ni anima los cambios de canción. */
+    visible: () -> Boolean,
     viewModel: PlayerViewModel,
     darkTheme: Boolean,
     onBack: () -> Unit,
@@ -85,9 +85,15 @@ fun PlayerRoute(
     onCancelDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val live = viewModel.uiState.collectAsStateWithLifecycle()
+    // Espectro y posición cambian decenas de veces por segundo: solo los leen las ondas y la barra, no toda la pantalla
+    // (si no, cada cambio de canción se animaba mientras la pantalla entera se recomponía y daba tirones).
+    val state by remember { derivedStateOf { live.value.copy(levels = emptyList(), positionMs = 0) } }
     PlayerScreen(
         state = state,
+        levels = { if (visible()) live.value.levels else emptyList() },
+        positionMs = { if (visible()) live.value.positionMs else 0 },
+        animateSongChange = visible,
         darkTheme = darkTheme,
         hasPrevious = state.hasPrevious,
         hasNext = state.hasNext,
@@ -116,6 +122,9 @@ fun PlayerRoute(
 @Composable
 fun PlayerScreen(
     state: PlayerUiState,
+    levels: () -> List<Float>,
+    positionMs: () -> Long,
+    animateSongChange: () -> Boolean,
     darkTheme: Boolean,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -142,7 +151,7 @@ fun PlayerScreen(
     LaunchedEffect(song.url) { forward = true }
     Scaffold(
         modifier = modifier,
-        contentWindowInsets = WindowInsets.displayCutout.union(WindowInsets.ime),
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             HeaderBar(Modifier.padding(horizontal = 8.dp)) {
                 IconButton(onClick = onBack) {
@@ -174,42 +183,31 @@ fun PlayerScreen(
                 animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
                 label = "artworkScale",
             )
-            AnimatedContent(
-                targetState = song,
-                transitionSpec = {
-                    val sign = if (forward) 1 else -1
-                    val slide = tween<IntOffset>(SONG_SLIDE_MS, easing = FastOutSlowInEasing)
-                    (slideInVertically(slide) { sign * it } + fadeIn(tween(SONG_SLIDE_MS))) togetherWith
-                        (slideOutVertically(slide) { -sign * it } + fadeOut(tween(SONG_SLIDE_MS)))
-                },
-                contentKey = { it.url },
-                label = "songChange",
-                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-            ) { shown ->
+            SongSwap(song, forward, animateSongChange, Modifier.weight(1f).fillMaxWidth().clipToBounds()) { shown ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // La portada ocupa el espacio que sobra: cuadrada, del lado más corto disponible.
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Artwork(
-                            url = shown.artworkUrl,
-                            placeholderUrl = shown.thumbnailUrl,
+                            url = shown.shownArtwork,
+                            placeholderUrl = shown.shownThumbnail,
                             modifier = Modifier
-                                .size(minOf(maxWidth, maxHeight))
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
                                 .graphicsLayer { scaleX = scale; scaleY = scale }
                                 .clip(RoundedCornerShape(24.dp)),
                         )
                     }
                     Spacer(Modifier.height(24.dp))
                     // Los detalles (likes) son de la canción actual: la saliente no los muestra.
-                    SongInfo(shown, if (shown == song) state.details else DetailsState.Loading)
+                    SongInfo(shown, if (shown.url == song.url) state.details else DetailsState.Loading)
                 }
             }
             Spacer(Modifier.height(20.dp))
             if (state.details is DetailsState.Error) {
                 PlaybackError(onRetry)
             } else {
-                Waveform(state.levels, state.isPlaying)
+                Waveform(levels, state.isPlaying)
                 Spacer(Modifier.height(8.dp))
-                Progress(state.positionMs, state.durationMs, onSeek)
+                Progress(positionMs, state.durationMs, onSeek)
             }
             Spacer(Modifier.height(12.dp))
             Row(
@@ -283,7 +281,55 @@ private fun Stat(icon: Int, text: String) {
     }
 }
 
-private const val SONG_SLIDE_MS = 350
+/**
+ * Cambio de canción con el eje compartido de Material: 30 dp de recorrido, la saliente se desvanece en el primer 30 %
+ * y la entrante aparece en el resto. Dos huecos fijos se turnan: la canción nueva entra en el hueco ya compuesto
+ * en vez de crear nodos nuevos (con AnimatedContent eso costaba ~60 ms en el primer frame de cada cambio).
+ */
+@Composable
+private fun SongSwap(song: Song, forward: Boolean, animate: () -> Boolean, modifier: Modifier, content: @Composable (Song) -> Unit) {
+    // El segundo hueco nace en el primer cambio: al abrir el detalle solo se compone una copia.
+    val slots = remember { mutableStateListOf<Song?>(song, null) }
+    var front by remember { mutableIntStateOf(0) }
+    var direction by remember { mutableFloatStateOf(1f) }
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(song) {
+        // Misma canción con datos nuevos: se actualiza en su sitio, sin animar.
+        if (slots[front]?.url == song.url) return@LaunchedEffect run { slots[front] = song }
+        direction = if (forward) 1f else -1f
+        front = 1 - front
+        slots[front] = song
+        // Oculto, el cambio es inmediato: al abrir el detalle ya muestra la canción nueva.
+        if (!animate()) return@LaunchedEffect progress.snapTo(1f)
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(SONG_CHANGE_MS, easing = FastOutSlowInEasing))
+    }
+    Box(modifier) {
+        for (slot in 0..1) {
+            val shown = slots[slot] ?: continue
+            val isFront = slot == front
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (isFront) Modifier else Modifier.clearAndSetSemantics {}) // el hueco oculto no se anuncia
+                    .graphicsLayer {
+                        val p = progress.value
+                        val shift = SONG_SHIFT.toPx() * direction
+                        if (isFront) {
+                            alpha = ((p - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                            translationY = shift * (1f - p)
+                        } else {
+                            alpha = (1f - p / 0.3f).coerceIn(0f, 1f)
+                            translationY = -shift * p
+                        }
+                    },
+            ) { content(shown) }
+        }
+    }
+}
+
+private const val SONG_CHANGE_MS = 300
+private val SONG_SHIFT = 30.dp
 
 @Composable
 private fun PlaybackError(onRetry: () -> Unit) {
@@ -322,6 +368,9 @@ private fun PlayerScreenPreview(darkTheme: Boolean) {
     LiroTheme(darkTheme = darkTheme) {
         PlayerScreen(
             state = state,
+            levels = { state.levels },
+            positionMs = { state.positionMs },
+            animateSongChange = { true },
             darkTheme = darkTheme,
             hasPrevious = false,
             hasNext = true,

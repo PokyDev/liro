@@ -1,5 +1,6 @@
 package com.liro.ui.feature.search
 
+import com.liro.model.Chart
 import com.liro.model.Song
 
 data class SearchUiState(
@@ -7,6 +8,8 @@ data class SearchUiState(
     val isSearchOpen: Boolean = false,
     val query: String = "",
     val results: SearchResults = SearchResults.Idle,
+    /** Lo que se ve sin búsqueda; no depende del campo. */
+    val home: SearchHome = SearchHome(),
 )
 
 sealed interface SearchResults {
@@ -21,4 +24,14 @@ sealed interface SearchResults {
     ) : SearchResults
     data object Empty : SearchResults
     data object Error : SearchResults
+}
+
+/** Buscar sin búsqueda: tus últimas escuchas y el ranking mundial de la semana. null mientras Room no responde. */
+data class SearchHome(
+    val recent: List<Song>? = null,
+    val chart: Chart? = null,
+    /** Se está pidiendo el ranking a YouTube Charts. */
+    val isChartLoading: Boolean = false,
+) {
+    val isEmpty: Boolean get() = recent.isNullOrEmpty() && (chart?.isEmpty ?: true)
 }

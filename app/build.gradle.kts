@@ -15,15 +15,32 @@ android {
         applicationId = "com.liro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // La clave vive fuera del repo; sus datos, en ~/.gradle/gradle.properties (o como secrets en CI).
+    // Sin ellos el release sale sin firmar y la build debug sigue igual.
+    val storeFilePath = providers.gradleProperty("LIRO_STORE_FILE").orNull
+    signingConfigs {
+        if (storeFilePath != null) {
+            create("release") {
+                storeFile = file(storeFilePath)
+                storePassword = providers.gradleProperty("LIRO_STORE_PASSWORD").get()
+                keyAlias = providers.gradleProperty("LIRO_KEY_ALIAS").get()
+                keyPassword = providers.gradleProperty("LIRO_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: optimiza, quita código y recursos sin usar. Compose en release (sin esto ni debug) es mucho más fluido.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -63,6 +80,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.datastore.preferences)
     coreLibraryDesugaring(libs.android.desugar.jdk.libs)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -18,4 +18,12 @@ class PlaybackModeTest {
         assertEquals(PlaybackMode.ONCE, PlaybackMode.REPEAT.next(hasQueue = false))
         assertEquals(PlaybackMode.ONCE, PlaybackMode.AUTO_NEXT.next(hasQueue = false))
     }
+
+    @Test
+    fun `con Avanzar siempre el botón alterna Repetir y Avance, con o sin cola`() {
+        for (hasQueue in listOf(true, false)) {
+            assertEquals(PlaybackMode.AUTO_NEXT, PlaybackMode.REPEAT.next(hasQueue, locked = true))
+            assertEquals(PlaybackMode.REPEAT, PlaybackMode.AUTO_NEXT.next(hasQueue, locked = true))
+        }
+    }
 }

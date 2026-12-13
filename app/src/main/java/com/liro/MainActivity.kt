@@ -7,11 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.liro.ui.feature.settings.SettingsViewModel
 import com.liro.ui.navigation.LiroNavHost
 import com.liro.ui.theme.LiroTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -26,18 +25,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         enableEdgeToEdge()
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            // Deslizar borde aparecen encima del contenido
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
         setContent {
-            // Solo en la sesión: la persistencia del tema llega con Ajustes (DataStore).
-            var darkTheme by rememberSaveable { mutableStateOf(true) }
+            val settings: SettingsViewModel = hiltViewModel()
+            val state by settings.uiState.collectAsStateWithLifecycle()
+            // Hasta leer el tema guardado no se dibuja nada (un frame): así no parpadea el otro tema.
+            val darkTheme = state.darkTheme ?: return@setContent
             LiroTheme(darkTheme = darkTheme) {
                 LiroNavHost(
                     darkTheme = darkTheme,
-                    onToggleTheme = { darkTheme = !darkTheme },
+                    onToggleTheme = settings::onToggleTheme,
                     openPlayerRequest = openPlayerRequest,
                     onOpenPlayerHandled = { openPlayerRequest = false },
                 )

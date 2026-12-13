@@ -28,11 +28,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -49,21 +52,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -72,6 +87,8 @@ import com.liro.ui.theme.LiroTheme
 
 /**
  * Cabecera: imagotipo, acceso a Ajustes y botón de tema (Sol en oscuro, Luna en claro).
+ * En Biblioteca se suma delante de Ajustes el botón de crear carpeta, o el ⋮ de la selección si hay algo marcado;
+ * dentro de una carpeta, el imagotipo se funde a ← y su nombre.
  * En Buscar se suma la lupa a la derecha (empuja a los otros botones) y, al tocarla, el campo de búsqueda
  * se despliega desde la lupa y cubre la cabecera.
  */
@@ -87,7 +104,22 @@ fun LiroHeader(
     onOpenSearch: () -> Unit = {},
     onQueryChange: (String) -> Unit = {},
     onCloseSearch: () -> Unit = {},
+    showSelectionMenu: Boolean = false,
+    deleteArmed: Boolean = false,
+    onDeleteSelected: () -> Unit = {},
+    showCreateFolder: Boolean = false,
+    createFolderMenu: @Composable () -> Unit = {},
+    moveTargets: List<MoveTarget> = emptyList(),
+    onMoveTo: (Long) -> Unit = {},
+    /** Biblioteca dentro de una carpeta: su nombre sustituye al imagotipo, con ← para subir. null = imagotipo. */
+    folderTitle: String? = null,
+    onFolderBack: () -> Unit = {},
+    /** Dónde queda la ← (para soltar encima al arrastrar). */
+    folderBackModifier: Modifier = Modifier,
+    /** Arrastrando sobre la ←: cuánto falta para subir (0..1). Se lee al dibujar. */
+    folderBackProgress: () -> Float = { 0f },
 ) {
+    var selectionSheetOpen by remember { mutableStateOf(false) }
     HeaderBar(modifier.padding(start = 20.dp, end = 8.dp)) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             val rowAlpha by animateFloatAsState(if (isSearchOpen) 0f else 1f, tween(200), label = "headerRowAlpha")
@@ -99,8 +131,63 @@ fun LiroHeader(
                     .then(if (isSearchOpen) Modifier.clearAndSetSemantics {} else Modifier),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Imagotipo(Modifier.height(30.dp))
-                Spacer(Modifier.weight(1f))
+                AnimatedContent(
+                    targetState = folderTitle,
+                    transitionSpec = { fadeIn(tween(250, delayMillis = 50)) togetherWith fadeOut(tween(200)) },
+                    contentAlignment = Alignment.CenterStart,
+                    label = "headerTitle",
+                    modifier = Modifier.weight(1f),
+                ) { title ->
+                    if (title == null) {
+                        // wrapContentWidth: AnimatedContent impone todo el ancho y, con aspectRatio, el imagotipo crecería en alto.
+                        Imagotipo(Modifier.wrapContentWidth(Alignment.Start).height(30.dp))
+                    } else {
+                        // El icono de ← queda donde empieza el imagotipo (el botón de 48 dp tiene 12 dp de aire).
+                        val accent = MaterialTheme.colorScheme.tertiary
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.wrapContentWidth(Alignment.Start).offset(x = (-12).dp)) {
+                            IconButton(onClick = onFolderBack, modifier = folderBackModifier.drawBehind { drawDropProgress(folderBackProgress(), accent) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_arrow_back),
+                                    stringResource(R.string.folder_back),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        }
+                    }
+                }
+                // Biblioteca: crear carpeta a la izquierda de Ajustes. Seleccionando cede su sitio al ⋮ (los dos se despliegan a la vez).
+                AnimatedVisibility(
+                    visible = showCreateFolder && !showSelectionMenu,
+                    enter = fadeIn(tween(300)) + expandHorizontally(tween(300, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(250)) + shrinkHorizontally(tween(300, easing = FastOutSlowInEasing)),
+                ) {
+                    createFolderMenu()
+                }
+                // Biblioteca con algo marcado: el ⋮ entra a la izquierda de Ajustes y los desplaza, como la lupa.
+                AnimatedVisibility(
+                    visible = showSelectionMenu,
+                    enter = fadeIn(tween(300)) + expandHorizontally(tween(300, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(250)) + shrinkHorizontally(tween(300, easing = FastOutSlowInEasing)),
+                ) {
+                    SelectionMenuButton(onClick = { selectionSheetOpen = true })
+                }
+                // Fuera del AnimatedVisibility: al borrar, el ⋮ se va y la hoja debe poder bajar con su animación.
+                SelectionSheet(
+                    open = selectionSheetOpen,
+                    deleteArmed = deleteArmed,
+                    onDeleteClick = onDeleteSelected,
+                    moveTargets = moveTargets,
+                    onMoveTo = onMoveTo,
+                    onDismiss = { selectionSheetOpen = false },
+                )
                 val tint = MaterialTheme.colorScheme.onSurfaceVariant
                 IconButton(onClick = onSettingsClick, enabled = !isSearchOpen) {
                     Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings), tint = tint)
@@ -113,7 +200,7 @@ fun LiroHeader(
                     exit = fadeOut(tween(250)) + shrinkHorizontally(tween(300, easing = FastOutSlowInEasing)),
                 ) {
                     IconButton(onClick = onOpenSearch, enabled = !isSearchOpen) {
-                        PulsingSearchIcon()
+                        PulsingIcon(painterResource(R.drawable.ic_nav_search), stringResource(R.string.search_open))
                     }
                 }
             }
@@ -139,8 +226,9 @@ fun ThemeToggleButton(darkTheme: Boolean, onToggle: () -> Unit, enabled: Boolean
     }
 }
 
+/** Sol en oscuro, Luna en claro, con un cuarto de vuelta al cambiar. También lo usa la fila de Ajustes. */
 @Composable
-private fun ThemeIcon(darkTheme: Boolean, tint: Color) {
+fun ThemeIcon(darkTheme: Boolean, tint: Color) {
     AnimatedContent(
         targetState = darkTheme,
         transitionSpec = {
@@ -165,32 +253,50 @@ private fun ThemeIcon(darkTheme: Boolean, tint: Color) {
     }
 }
 
+/** Arrastrando sobre la ←: un círculo tenue y un arco que se completa cuando va a subir. */
+private fun DrawScope.drawDropProgress(progress: Float, color: Color) {
+    if (progress <= 0f) return
+    val radius = 20.dp.toPx()
+    drawCircle(color.copy(alpha = 0.12f), radius)
+    val stroke = 2.5.dp.toPx()
+    drawArc(
+        color = color,
+        startAngle = -90f,
+        sweepAngle = 360f * progress,
+        useCenter = false,
+        topLeft = center - Offset(radius, radius),
+        size = Size(radius * 2, radius * 2),
+        style = Stroke(stroke, cap = StrokeCap.Round),
+    )
+}
+
 /**
- * Lupa que late entre el gris de los iconos y el acento de marca para que se note que existe.
+ * Icono que late entre el gris de los iconos y el acento de marca para que se note que existe (la lupa, el ⋮ de la selección).
  * Opacidad mínima 0.7: aun en el punto más tenue conserva ≥ 3:1. Sin animaciones del sistema, se queda en el acento.
  */
 @Composable
-private fun PulsingSearchIcon() {
+internal fun PulsingIcon(painter: Painter, contentDescription: String) {
     val animationsOff = rememberAnimationsOff()
     val rest = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.tertiary // Mint en oscuro, Mint oscurecido en claro
-    val pulse = if (animationsOff) {
-        1f
+    // Se lee solo al dibujar (TintedIcon y graphicsLayer): el latido no recompone en cada frame.
+    val pulse: () -> Float = if (animationsOff) {
+        { 1f }
     } else {
         val transition = rememberInfiniteTransition(label = "searchPulse")
-        val value by transition.animateFloat(
+        val value = transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "searchPulseValue",
         )
-        value
+        value::value
     }
-    Icon(
-        painter = painterResource(R.drawable.ic_nav_search),
-        contentDescription = stringResource(R.string.search_open),
-        tint = lerp(rest, accent, pulse),
-        modifier = Modifier.graphicsLayer { alpha = 0.7f + 0.3f * pulse },
+    TintedIcon(
+        painter = painter,
+        contentDescription = contentDescription,
+        tint = { lerp(rest, accent, pulse()) },
+        modifier = Modifier.graphicsLayer { alpha = 0.7f + 0.3f * pulse() },
     )
 }
 
@@ -263,16 +369,14 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose:
 
 /**
  * Barra superior común (header principal y Ajustes): misma altura y mismo margen con el borde del dispositivo.
- * Sin el inset del recorte de cámara: con la barra de estado oculta reservaba ~37dp; en su lugar, un margen fijo.
+ * Empieza bajo la barra de estado (y fuera del recorte de cámara).
  */
 @Composable
 fun HeaderBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // Sin systemBars: MainActivity las oculta y su inset solo existe en el primer frame (el header saltaba al abrir).
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-            .padding(top = 16.dp)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .height(64.dp)
             .then(modifier),
         verticalAlignment = Alignment.CenterVertically,

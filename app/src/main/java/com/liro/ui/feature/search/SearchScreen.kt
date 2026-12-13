@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.liro.R
+import com.liro.model.Chart
 import com.liro.model.Song
 import com.liro.ui.components.EmptyState
 import com.liro.ui.components.SongItem
@@ -47,26 +48,34 @@ fun SearchScreen(
     onSongClick: (Song) -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Canción tocada en las secciones (recientes, top), con su sección como cola. */
+    onListSongClick: (Song, List<Song>) -> Unit = { song, _ -> onSongClick(song) },
     /** Acción al final de cada fila (descargar). */
     songAction: (@Composable (Song) -> Unit)? = null,
 ) {
-    // La clave decide cuándo hay fundido: entre estados distintos, no en cada lista nueva.
+    // La clave decide cuándo hay fundido: entre estados distintos, no en cada lista nueva. Sin búsqueda, también
+    // entre esqueleto, secciones y bienvenida.
     AnimatedContent(
-        targetState = state.results,
-        contentKey = { it::class },
+        targetState = state,
+        contentKey = { it.results::class to if (it.results == SearchResults.Idle) it.home.phase() else null },
         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
         modifier = modifier.fillMaxSize(),
         label = "searchResults",
-    ) { results ->
-        when (results) {
-            SearchResults.Idle -> EmptyState(
-                illustration = R.drawable.ic_empty_search,
-                title = stringResource(R.string.search_empty_title),
-                message = stringResource(
-                    if (state.isSearchOpen) R.string.search_empty_message_typing else R.string.search_empty_message,
-                ),
-                modifier = Modifier.imePadding(), // se centra en lo que deja ver el teclado
-            )
+    ) { target ->
+        when (val results = target.results) {
+            SearchResults.Idle -> when (target.home.phase()) {
+                HomePhase.READING -> Unit // Room responde en milisegundos: sin nada que mostrar aún
+                HomePhase.SECTIONS -> ListeningSections(target.home, onListSongClick, songAction = songAction)
+                HomePhase.LOADING -> LoadingList()
+                HomePhase.WELCOME -> EmptyState(
+                    illustration = R.drawable.ic_empty_search,
+                    title = stringResource(R.string.search_empty_title),
+                    message = stringResource(
+                        if (target.isSearchOpen) R.string.search_empty_message_typing else R.string.search_empty_message,
+                    ),
+                    modifier = Modifier.imePadding(), // se centra en lo que deja ver el teclado
+                )
+            }
             SearchResults.Loading -> LoadingList()
             is SearchResults.Success -> LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
@@ -82,7 +91,7 @@ fun SearchScreen(
             SearchResults.Empty -> EmptyState(
                 illustration = R.drawable.ic_empty_search,
                 title = stringResource(R.string.search_no_results_title),
-                message = stringResource(R.string.search_no_results_message, state.query.trim()),
+                message = stringResource(R.string.search_no_results_message, target.query.trim()),
                 modifier = Modifier.imePadding(),
             )
             SearchResults.Error -> EmptyState(
@@ -94,6 +103,16 @@ fun SearchScreen(
             )
         }
     }
+}
+
+private enum class HomePhase { READING, SECTIONS, LOADING, WELCOME }
+
+/** Qué se ve sin búsqueda: primera vez sin red ni historial, la bienvenida; mientras llega el primer ranking, el esqueleto. */
+private fun SearchHome.phase() = when {
+    recent == null || chart == null -> HomePhase.READING
+    !isEmpty -> HomePhase.SECTIONS
+    isChartLoading -> HomePhase.LOADING
+    else -> HomePhase.WELCOME
 }
 
 /** Pie de la lista. Mientras llega la página siguiente, el texto cede su sitio a un indicador sin cambiar el tamaño. */
@@ -141,10 +160,10 @@ private fun SearchScreenResultsPreview() {
     }
 }
 
-@Preview(name = "Claro · vacío", showSystemUi = true)
+@Preview(name = "Claro · bienvenida (sin historial)", showSystemUi = true)
 @Composable
 private fun SearchScreenIdlePreview() {
     LiroTheme(darkTheme = false) {
-        Surface(color = MaterialTheme.colorScheme.background) { SearchScreen(SearchUiState(), {}, {}, {}) }
+        Surface(color = MaterialTheme.colorScheme.background) { SearchScreen(SearchUiState(home = SearchHome(emptyList(), Chart())), {}, {}, {}) }
     }
 }

@@ -15,7 +15,7 @@
     <string name="home_empty_title">EN SILENCIO</string>
     <string name="home_empty_message">Aquí verás lo último que escuchaste y música para descubrir.</string>
     <string name="search_empty_title">BUSCA TU MÚSICA</string>
-    <string name="search_empty_message">Toca la lupa de arriba y escribe el nombre de una canción o de un artista.</string>
+    <string name="search_empty_message">Toca la lupa y escucha algo. Aquí verás lo último que pusiste y lo que más suena en el mundo esta semana.</string>
     <string name="search_empty_message_typing">Escribe el nombre de una canción o de un artista.</string>
 
     <!-- Buscar -->
@@ -27,6 +27,10 @@
     <string name="search_error_title">SIN CONEXIÓN</string>
     <string name="search_error_message">No pudimos buscar. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="search_load_more">Cargar más</string>
+    <string name="search_top_songs">Lo más escuchado</string>
+    <string name="search_this_week">Esta semana</string>
+    <string name="search_recent">Escuchadas últimamente</string>
+    <string name="search_top_artists">Los artistas del momento</string>
     <string name="retry">Reintentar</string>
     <plurals name="views">
         <item quantity="one">%1$s vista</item>
@@ -50,6 +54,10 @@
     <string name="player_error">No pudimos reproducir esta canción.</string>
     <string name="player_close">Cerrar reproductor</string>
     <string name="player_expand">Abrir reproductor</string>
+    <string name="player_minimize">Minimizar reproductor</string>
+    <string name="player_maximize">Mostrar controles</string>
+    <string name="player_dock">Anclar abajo</string>
+    <string name="player_dock_top">Anclar arriba</string>
 
     <!-- Notificación del reproductor -->
     <string name="notification_channel">Reproducción</string>
@@ -67,16 +75,72 @@
     <string name="download_channel">Descargas</string>
     <string name="download_notification">Descargando «%1$s»</string>
     <string name="download_cancel">Cancelar descarga</string>
-    <string name="delete_download">Eliminar descarga</string>
-    <string name="delete_confirm">Toca otra vez para eliminar</string>
 
     <string name="library_empty_title">SIN DESCARGAS</string>
     <string name="library_empty_message">Descarga canciones desde Buscar y escúchalas aquí sin conexión.</string>
     <string name="library_folder">Carpeta privada de Liro</string>
-    <string name="library_storage_songs">Canciones · %1$s</string>
+    <string name="library_storage_songs">%1$s</string>
     <string name="library_storage_free">%1$s libres de %2$s</string>
+    <string name="storage_collapse">Minimizar almacenamiento</string>
+    <string name="storage_expand">Expandir almacenamiento</string>
+    <string name="library_select_menu">Opciones de selección</string>
+    <string name="library_select">Seleccionar</string>
+    <string name="library_unselect">Quitar selección</string>
+    <string name="delete">Eliminar</string>
+    <string name="delete_sure">¿Seguro?</string>
+    <plurals name="songs_deleted">
+        <item quantity="one">Se eliminó %1$d canción</item>
+        <item quantity="many">Se eliminaron %1$d canciones</item>
+        <item quantity="other">Se eliminaron %1$d canciones</item>
+    </plurals>
+    <string name="library_folders">Carpetas</string>
+    <string name="folder_empty">Vacía</string>
+    <string name="folder_create_open">Crear carpeta</string>
+    <string name="folder_name_hint">Nombre de la carpeta</string>
+    <string name="folder_name_taken">Ya tienes una carpeta con ese nombre</string>
+    <string name="folder_create">Crear</string>
+    <string name="folder_create_sure">¿Crear?</string>
+    <string name="folder_created">Carpeta %1$s creada</string>
+    <string name="cancel">Cancelar</string>
+    <string name="library_root">Biblioteca</string>
+    <string name="folder_back">Volver</string>
+    <string name="folder_empty_title">CARPETA VACÍA</string>
+    <string name="folder_empty_message">Marca canciones donde estén y tráelas aquí con Mover a, o arrástralas hasta esta carpeta.</string>
+    <string name="move_to">Mover a</string>
+    <!-- %1$s: nombre de la carpeta (o "Biblioteca"), resaltado. -->
+    <string name="drop_here">Soltar en %1$s</string>
+    <string name="refreshing">Actualizando</string>
+    <string name="folder_content">%1$s · %2$s</string>
+    <plurals name="folder_songs">
+        <item quantity="one">%1$d canción</item>
+        <item quantity="many">%1$d canciones</item>
+        <item quantity="other">%1$d canciones</item>
+    </plurals>
+    <plurals name="folder_subfolders">
+        <item quantity="one">%1$d carpeta</item>
+        <item quantity="many">%1$d carpetas</item>
+        <item quantity="other">%1$d carpetas</item>
+    </plurals>
+    <plurals name="songs_moved">
+        <item quantity="one">Se movió %1$d canción a %2$s</item>
+        <item quantity="many">Se movieron %1$d canciones a %2$s</item>
+        <item quantity="other">Se movieron %1$d canciones a %2$s</item>
+    </plurals>
+    <plurals name="folders_moved">
+        <item quantity="one">Se movió %1$d carpeta a %2$s</item>
+        <item quantity="many">Se movieron %1$d carpetas a %2$s</item>
+        <item quantity="other">Se movieron %1$d carpetas a %2$s</item>
+    </plurals>
+    <plurals name="folders_deleted">
+        <item quantity="one">Se eliminó %1$d carpeta</item>
+        <item quantity="many">Se eliminaron %1$d carpetas</item>
+        <item quantity="other">Se eliminaron %1$d carpetas</item>
+    </plurals>
 
     <string name="settings">Ajustes</string>
-    <string name="settings_empty_title">AJUSTES</string>
-    <string name="settings_empty_message">Tema, calidad de audio y actualizaciones llegarán pronto.</string>
+    <string name="settings_section_appearance">Apariencia</string>
+    <string name="settings_dark_theme">Tema oscuro</string>
+    <string name="settings_section_playback">Reproducción</string>
+    <string name="settings_always_auto_next">Avanzar siempre</string>
+    <string name="settings_always_auto_next_description">Al terminar una canción pasa a la siguiente. El botón de avance automático queda siempre activado.</string>
 </resources>

@@ -2,10 +2,82 @@ package com.liro.data.local.db
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.liro.data.local.db.dao.ChartDao
+import com.liro.data.local.db.dao.FolderDao
+import com.liro.data.local.db.entity.FolderEntity
+import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.SongDao
+import com.liro.data.local.db.entity.ChartArtistEntity
+import com.liro.data.local.db.entity.ChartSongEntity
+import com.liro.data.local.db.entity.PlayEntity
 import com.liro.data.local.db.entity.SongEntity
 
-@Database(entities = [SongEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [SongEntity::class, PlayEntity::class, ChartSongEntity::class, ChartArtistEntity::class, FolderEntity::class],
+    version = 5,
+    exportSchema = false,
+)
 abstract class LiroDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
+    abstract fun playDao(): PlayDao
+    abstract fun chartDao(): ChartDao
+    abstract fun folderDao(): FolderDao
+
+    companion object {
+        /** v5: carpetas dentro de carpetas y canciones dentro de carpetas. El nombre pasa a ser único entre hermanas. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `folders` ADD COLUMN `parentId` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("DROP INDEX IF EXISTS `index_folders_name`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_folders_parentId_name` ON `folders` (`parentId`, `name`)")
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `folderId` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_songs_folderId` ON `songs` (`folderId`)")
+            }
+        }
+
+        /** v4: carpetas de la Biblioteca. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL COLLATE NOCASE, `createdAt` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_folders_name` ON `folders` (`name`)")
+            }
+        }
+
+        /** v3: escuchas y ranking mundial para Buscar. Las descargas (tabla songs) no se tocan. */
+        val MIGRATION_1_3 = object : Migration(1, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) = createListeningTables(db)
+        }
+
+        /** La v2 solo existió en desarrollo: sus escuchas de prueba se descartan. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `artists`")
+                db.execSQL("DROP TABLE IF EXISTS `plays`")
+                createListeningTables(db)
+            }
+        }
+
+        private fun createListeningTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `plays` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `url` TEXT NOT NULL, " +
+                    "`title` TEXT NOT NULL, `artist` TEXT NOT NULL, `durationSeconds` INTEGER NOT NULL, " +
+                    "`thumbnailUrl` TEXT, `artworkUrl` TEXT, `playedAt` INTEGER NOT NULL)",
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_plays_playedAt` ON `plays` (`playedAt`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `chart_songs` (`position` INTEGER NOT NULL, `url` TEXT NOT NULL, " +
+                    "`title` TEXT NOT NULL, `artist` TEXT NOT NULL, `thumbnailUrl` TEXT, `artworkUrl` TEXT, " +
+                    "`viewCount` INTEGER NOT NULL, PRIMARY KEY(`position`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `chart_artists` (`position` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                    "`imageUrl` TEXT, `viewCount` INTEGER NOT NULL, PRIMARY KEY(`position`))",
+            )
+        }
+    }
 }

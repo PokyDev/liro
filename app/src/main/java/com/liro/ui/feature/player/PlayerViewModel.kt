@@ -2,6 +2,9 @@ package com.liro.ui.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liro.data.repository.SettingsRepository
+import com.liro.model.MiniPlayerDock
+import com.liro.model.MiniPlayerLayout
 import com.liro.model.Song
 import com.liro.player.PlaybackMode
 import com.liro.player.PlayerConnection
@@ -10,7 +13,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -20,14 +26,20 @@ import javax.inject.Inject
  * hasta [onClose] o la X de la notificación.
  */
 @HiltViewModel
-class PlayerViewModel @Inject constructor(private val connection: PlayerConnection) : ViewModel() {
+class PlayerViewModel @Inject constructor(
+    private val connection: PlayerConnection,
+    private val settings: SettingsRepository,
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            combine(connection.state, connection.levels, connection.details) { playback, levels, details ->
+            settings.miniPlayerLayout.collect { layout -> _uiState.update { it.copy(miniPlayer = layout) } }
+        }
+        viewModelScope.launch {
+            combine(connection.state, connection.levels, connection.details, settings.alwaysAutoNext) { playback, levels, details, locked ->
                 val song = playback.song
                 val ready = song?.let { details[it.url] }
                 _uiState.update {
@@ -44,19 +56,29 @@ class PlayerViewModel @Inject constructor(private val connection: PlayerConnecti
                             ?: song?.durationSeconds?.takeIf { s -> s > 0 }?.times(1000) ?: -1,
                         levels = levels,
                         repeat = playback.mode == PlaybackMode.REPEAT,
-                        autoNext = playback.mode == PlaybackMode.AUTO_NEXT,
+                        // Ajustes › Avanzar siempre: el toggle se ve activo y atenuado, sin interacción.
+                        autoNext = playback.mode == PlaybackMode.AUTO_NEXT || locked,
                         hasPrevious = playback.hasPrevious,
                         hasNext = playback.hasNext,
-                        canAutoNext = playback.hasQueue,
+                        canAutoNext = playback.hasQueue && !locked,
                     )
                 }
             }.collect {}
         }
+        // La posición se consulta solo mientras suena y la app la muestra: en pausa, sin canción o en segundo plano no se
+        // mueve, y despertar el hilo principal 5 veces por segundo para nada gasta batería y frames.
         viewModelScope.launch {
-            while (true) {
-                _uiState.update { it.copy(positionMs = connection.positionMs) }
-                delay(200)
-            }
+            // Cada cambio (pausa, otra canción, volver a la app) la pone al día una vez aunque no se sondee.
+            combine(
+                _uiState.map { it.isPlaying to it.song?.url }.distinctUntilChanged(),
+                _uiState.subscriptionCount.map { it > 0 }.distinctUntilChanged(),
+            ) { (playing, _), watched -> playing && watched }
+                .collectLatest { active ->
+                    do {
+                        _uiState.update { it.copy(positionMs = connection.positionMs) }
+                        if (active) delay(200)
+                    } while (active)
+                }
         }
     }
 
@@ -85,6 +107,24 @@ class PlayerViewModel @Inject constructor(private val connection: PlayerConnecti
     }
 
     fun onRetry() = connection.retry()
+
+    /** El botón de minimizar/maximizar del mini-player. */
+    fun onToggleMiniCompact() {
+        val layout = _uiState.value.miniPlayer ?: return
+        saveMiniPlayer(layout.copy(compact = !layout.compact))
+    }
+
+    /** El mini-player se deslizó al otro anclaje. */
+    fun onMiniPlayerMoved(dock: MiniPlayerDock) {
+        val layout = _uiState.value.miniPlayer ?: return
+        saveMiniPlayer(layout.copy(dock = dock))
+    }
+
+    // Se aplica ya en el estado: la UI no espera a DataStore.
+    private fun saveMiniPlayer(layout: MiniPlayerLayout) {
+        _uiState.update { it.copy(miniPlayer = layout) }
+        viewModelScope.launch { settings.setMiniPlayerLayout(layout) }
+    }
 
     /** La X del mini-player: la música para y la notificación desaparece. */
     fun onClose() = connection.close()

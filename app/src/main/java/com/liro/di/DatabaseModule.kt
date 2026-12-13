@@ -3,6 +3,9 @@ package com.liro.di
 import android.content.Context
 import androidx.room.Room
 import com.liro.data.local.db.LiroDatabase
+import com.liro.data.local.db.dao.ChartDao
+import com.liro.data.local.db.dao.FolderDao
+import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.SongDao
 import dagger.Module
 import dagger.Provides
@@ -18,8 +21,19 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): LiroDatabase =
-        Room.databaseBuilder(context, LiroDatabase::class.java, "liro.db").build()
+        Room.databaseBuilder(context, LiroDatabase::class.java, "liro.db")
+            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5)
+            .build()
+
+    @Provides
+    fun folderDao(db: LiroDatabase): FolderDao = db.folderDao()
 
     @Provides
     fun songDao(db: LiroDatabase): SongDao = db.songDao()
+
+    @Provides
+    fun playDao(db: LiroDatabase): PlayDao = db.playDao()
+
+    @Provides
+    fun chartDao(db: LiroDatabase): ChartDao = db.chartDao()
 }

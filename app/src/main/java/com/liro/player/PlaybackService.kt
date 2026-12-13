@@ -4,6 +4,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -31,7 +34,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.liro.MainActivity
 import com.liro.R
+import com.liro.data.repository.ListeningRepository
+import com.liro.data.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -45,10 +55,19 @@ class PlaybackService : MediaSessionService() {
 
     @Inject lateinit var analyzer: SpectrumAnalyzer
     @Inject lateinit var resolver: StreamResolver
+    @Inject lateinit var listening: ListeningRepository
+    @Inject lateinit var settings: SettingsRepository
 
     private lateinit var exoPlayer: ExoPlayer
+    private val handler = Handler(Looper.getMainLooper())
+    private val counter = PlayCounter()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var session: MediaSession? = null
     private var mode = PlaybackMode.ONCE
+    /** Ajustes › Avanzar siempre: "Sin modo" pasa a ser Avance automático. */
+    private var alwaysAutoNext = false
+    /** La canción terminó sin modo y espera en 0:00: activar Avance automático la da por escuchada. */
+    private var ended = false
     /** Canción que ya se volvió a resolver tras un 403: solo se reintenta una vez. */
     private var retried403: String? = null
 
@@ -72,11 +91,19 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(openPlayer)
             .build()
         applyMode(PlaybackMode.ONCE)
+        scope.launch(Dispatchers.Main) {
+            settings.alwaysAutoNext.collect {
+                alwaysAutoNext = it
+                applyMode(mode)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        handler.removeCallbacks(countPlay)
+        scope.cancel()
         session?.run {
             player.release()
             release()
@@ -113,8 +140,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Repetir y Avance automático se excluyen, por eso son un solo modo. Se publica a la UI en las extras de la sesión. */
-    private fun applyMode(newMode: PlaybackMode) {
+    private fun applyMode(requested: PlaybackMode) {
+        val newMode = if (requested == PlaybackMode.ONCE && alwaysAutoNext) PlaybackMode.AUTO_NEXT else requested
         mode = newMode
+        if (newMode == PlaybackMode.AUTO_NEXT && ended && exoPlayer.currentPosition == 0L && exoPlayer.hasNextMediaItem()) {
+            exoPlayer.seekToNextMediaItem()
+            exoPlayer.play()
+        }
         exoPlayer.repeatMode = if (newMode == PlaybackMode.REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         exoPlayer.pauseAtEndOfMediaItems = newMode == PlaybackMode.ONCE
         val session = session ?: return
@@ -168,7 +200,8 @@ class PlaybackService : MediaSessionService() {
             when (customCommand.customAction) {
                 // La UI elige el modo; el botón de la notificación (sin argumentos) pasa al siguiente.
                 ACTION_MODE -> applyMode(
-                    args.getString(KEY_MODE)?.let(PlaybackMode::valueOf) ?: mode.next(hasQueue = exoPlayer.mediaItemCount > 1),
+                    args.getString(KEY_MODE)?.let(PlaybackMode::valueOf)
+                        ?: mode.next(hasQueue = exoPlayer.mediaItemCount > 1, locked = alwaysAutoNext),
                 )
                 ACTION_CLOSE -> session.player.stop()
             }
@@ -184,12 +217,46 @@ class PlaybackService : MediaSessionService() {
             Futures.immediateFuture(mediaItems.map { it.buildUpon().setUri(it.mediaId).build() }.toMutableList())
     }
 
+    /** Las escuchas ("Escuchadas últimamente") se cuentan aquí, no en la UI: así valen también con la app cerrada. */
+    private fun scheduleCount() {
+        handler.removeCallbacks(countPlay)
+        if (exoPlayer.isPlaying && !counter.counted) handler.postDelayed(countPlay, counter.remainingMs(SystemClock.elapsedRealtime()))
+    }
+
+    private val countPlay = Runnable {
+        val item = exoPlayer.currentMediaItem ?: return@Runnable
+        when {
+            !counter.tryCount(SystemClock.elapsedRealtime()) -> scheduleCount() // aún falta: vuelve a esperar
+            else -> item.toSong().let { song -> scope.launch { listening.record(song) } }
+        }
+    }
+
+    private fun restartCount() {
+        counter.reset(SystemClock.elapsedRealtime(), exoPlayer.isPlaying)
+        scheduleCount()
+    }
+
     private inner class PlayerEvents : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // Sin modo, la canción para al terminar y vuelve al principio: Play la repite, no salta a la siguiente.
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 exoPlayer.seekTo(exoPlayer.currentMediaItemIndex, 0)
+                ended = true
+                restartCount() // volver a ponerla es otra escucha
             }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) ended = false
+            val now = SystemClock.elapsedRealtime()
+            if (isPlaying) counter.onPlaying(now) else counter.onPaused(now)
+            scheduleCount()
+        }
+
+        // También con Repetir: cada vuelta es otra escucha.
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            ended = false
+            restartCount()
         }
 
         /** Un 403 suele ser una URL caducada o rechazada: se resuelve otra vez y se sigue en el mismo punto (una vez por canción). */
@@ -238,10 +305,13 @@ private class QueuePlayer(player: Player) : ForwardingPlayer(player) {
 enum class PlaybackMode {
     ONCE, REPEAT, AUTO_NEXT;
 
-    /** Sin cola, Avance automático no tendría a dónde ir y se salta. */
-    fun next(hasQueue: Boolean): PlaybackMode = when (this) {
+    /**
+     * Sin cola, Avance automático no tendría a dónde ir y se salta.
+     * [locked] (Ajustes › Avanzar siempre): no hay "Sin modo", el botón alterna Repetir ↔ Avance automático.
+     */
+    fun next(hasQueue: Boolean, locked: Boolean = false): PlaybackMode = when (this) {
         ONCE -> REPEAT
-        REPEAT -> if (hasQueue) AUTO_NEXT else ONCE
-        AUTO_NEXT -> ONCE
+        REPEAT -> if (hasQueue || locked) AUTO_NEXT else ONCE
+        AUTO_NEXT -> if (locked) REPEAT else ONCE
     }
 }

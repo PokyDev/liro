@@ -14,6 +14,7 @@ import com.liro.data.local.db.entity.SongEntity
 import com.liro.model.DownloadState
 import com.liro.model.Song
 import com.liro.model.SongDetails
+import com.liro.model.SongLocation
 import com.liro.model.StorageInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,15 @@ open class DownloadRepository @Inject constructor(
 ) {
     /** Lo descargado, lo más reciente primero, con la portada local. */
     open val songs: Flow<List<Song>> get() = dao.observeAll().map { list -> list.map { it.toSong() } }
+
+    /** Por URL: en qué carpeta de la Biblioteca está cada canción y cuánto ocupa en disco. */
+    open val locations: Flow<Map<String, SongLocation>>
+        get() = dao.observeAll().map { list ->
+            list.associate { song ->
+                val bytes = File(song.audioPath).length() + (song.artworkPath?.let { File(it).length() } ?: 0L)
+                song.url to SongLocation(song.folderId, bytes)
+            }
+        }.flowOn(Dispatchers.IO)
 
     /** La carpeta de canciones y el espacio del dispositivo. Se recalcula con cada descarga terminada o borrada. */
     open val storage: Flow<StorageInfo>
@@ -110,15 +120,15 @@ open class DownloadRepository @Inject constructor(
     }
 
     private fun SongEntity.toSong(): Song {
-        val localArtwork = artworkPath?.let { File(it).toUri().toString() }
         return Song(
             url = url,
             title = title,
             artist = artist,
             durationSeconds = durationSeconds,
-            thumbnailUrl = localArtwork ?: thumbnailUrl,
+            thumbnailUrl = thumbnailUrl,
             viewCount = viewCount,
-            artworkUrl = localArtwork ?: artworkUrl,
+            artworkUrl = artworkUrl,
+            localArtwork = artworkPath?.let { File(it).toUri().toString() },
         )
     }
 
