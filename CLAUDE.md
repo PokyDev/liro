@@ -42,7 +42,7 @@ Idioma del proyecto: la conversación, la documentación y los textos de la UI e
 | Build         | Gradle Kotlin DSL + version catalog `gradle/libs.versions.toml`. Toda dependencia nueva entra por el catálogo con versión fijada.               |
 
 
-Estado actual del proyecto: versión 1.2-alpha (versionCode 3); fases 1–4 terminadas salvo la pestaña Inicio (AGP 9.5.3, Gradle 9.9.3, Kotlin integrado en AGP, paquete `com.liro`). Dependencias del stack añadidas: Compose BOM 2026.09.00 (Compose 1.12), NewPipeExtractor (JitPack), OkHttp, Media3 ExoPlayer y Session, `desugar_jdk_libs_nio`, Hilt 2.61 + KSP 2.3.15, `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.4.0, `lifecycle-runtime-compose`, Coil 3.4.0 (`coil-compose` + `coil-network-okhttp`), Room 2.8.5 (`room-runtime` + `room-compiler` por KSP), WorkManager 2.12.0 (`work-runtime-ktx`), DataStore Preferences 1.3.0 y `kotlinx-coroutines-test` (solo tests).
+Estado actual del proyecto: versión 1.3-alpha (versionCode 4); fases 1–4 terminadas salvo la pestaña Inicio, más el aviso de actualización (ítem 11) (AGP 9.5.3, Gradle 9.9.3, Kotlin integrado en AGP, paquete `com.liro`). Dependencias del stack añadidas: Compose BOM 2026.09.00 (Compose 1.12), NewPipeExtractor (JitPack), OkHttp, Media3 ExoPlayer y Session, `desugar_jdk_libs_nio`, Hilt 2.61 + KSP 2.3.15, `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.4.0, `lifecycle-runtime-compose`, Coil 3.4.0 (`coil-compose` + `coil-network-okhttp`), Room 2.8.5 (`room-runtime` + `room-compiler` por KSP), WorkManager 2.12.0 (`work-runtime-ktx`), DataStore Preferences 1.3.0 y `kotlinx-coroutines-test` (solo tests).
 
 Notas de build:
 
@@ -301,5 +301,9 @@ Hecho: spike de búsqueda con NewPipeExtractor y reproducción con ExoPlayer (va
 ### Fase 5: cierre del MVP
 
 - [ ] 10. Favoritos.
-- [ ] 11. Aviso de actualización (releases de GitHub).
+- [x] 11. Aviso de actualización (releases de GitHub).
+  - **Comprobar:** al arrancar, `UpdateViewModel` (ámbito de la Activity) pide `releases/latest` (sin prereleases) y compara el tag sin la `v` con el `versionName` instalado; si no coinciden y la release trae un `.apk`, aparece el aviso. `MainActivity` retiene el splash del sistema (`OnPreDrawListener`, sin `core-splashscreen`) hasta decidir, como mucho 2 s; una respuesta más tardía se descarta. La debug también lo comprueba.
+  - **Pantalla (`ui/feature/update/`):** capa a pantalla completa sobre `LiroNavHost` con el lenguaje de `EmptyState` (ilustración de 120 dp en `primary`, título en mayúsculas atenuado, mensaje; `EmptyState` acepta ahora `art` para ilustraciones animadas). Fases con fundido (`AnimatedContent` por fase): Aviso (Actualizar en Mint + Ignorar + tamaño), Actualizando (descarga con MB reales, comprobando, abriendo el instalador; la flecha baja hacia la bandeja), No se pudo (Reintentar) y Listo (Entendido). Ignorar, Ahora no y Entendido desvanecen la capa; solo se ignora en ese arranque. Back cierra salvo mientras descarga o instala. Ilustraciones `ic_update_*`.
+  - **Instalar:** el APK se descarga con OkHttp a `cacheDir/update` (pasando por `.part`), se comprueba con `getPackageArchiveInfo` (paquete `com.liro` y versión del tag; la firma la comprueba Android) y se abre el instalador del sistema (`FileProvider` `${applicationId}.update`, permiso `REQUEST_INSTALL_PACKAGES`). La primera vez se pide permitir "instalar apps" en Ajustes. Si se vuelve del instalador sin instalar: Instalar / Ahora no sin descargar otra vez.
+  - **Éxito:** Android cierra Liro al instalarse encima, así que antes se guarda la versión en DataStore (`SettingsRepository.pendingUpdateVersion`); en el siguiente arranque, si es la instalada, se muestra Listo. Las notas de la release no se muestran (son markdown largo con instrucciones de instalación).
 - [ ] 12. Workflow de GitHub Actions que construye y firma el APK en cada release.

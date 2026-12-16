@@ -41,6 +41,29 @@ fun EmptyState(
     message: String,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
+) = EmptyState(
+    art = {
+        Icon(
+            painter = painterResource(illustration),
+            contentDescription = null, // decorativa: el título ya lo dice
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(120.dp),
+        )
+    },
+    title = title,
+    message = message,
+    modifier = modifier,
+    action = action,
+)
+
+/** Igual, con la ilustración dibujada por quien llama (p. ej. animada); ocupa 120 dp en `primary`. */
+@Composable
+fun EmptyState(
+    art: @Composable () -> Unit,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
 ) {
     // Centrado cuando cabe; con poco alto (apaisado, fuente grande) se desplaza en vez de cortarse.
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -53,12 +76,7 @@ fun EmptyState(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                painter = painterResource(illustration),
-                contentDescription = null, // decorativa: el título ya lo dice
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(120.dp),
-            )
+            art()
             Spacer(Modifier.height(32.dp))
             Text(
                 text = title,

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versión nueva: teléfono con una flecha hacia arriba y dos destellos en planos. Monocromo: lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillAlpha="0.15" android:fillColor="#FF000000" android:pathData="M44,10 H76 A10,10 0 0 1 86,20 V100 A10,10 0 0 1 76,110 H44 A10,10 0 0 1 34,100 V20 A10,10 0 0 1 44,10 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6" android:pathData="M44,10 H76 A10,10 0 0 1 86,20 V100 A10,10 0 0 1 76,110 H44 A10,10 0 0 1 34,100 V20 A10,10 0 0 1 44,10 Z M54,22 H66" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="8" android:pathData="M60,90 V46 M46,60 L60,46 L74,60" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeAlpha="0.4" android:strokeWidth="5" android:pathData="M104,20 V36 M96,28 H112 M16,72 V88 M8,80 H24" />
+</vector>

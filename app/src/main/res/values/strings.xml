@@ -179,4 +179,27 @@
     <string name="home_section_error">No pudimos cargar esta sección.</string>
     <string name="home_offline_title">SIN CONEXIÓN</string>
     <string name="home_offline_message">No pudimos cargar Inicio. Revisa tu conexión o escucha lo que descargaste en tu Biblioteca.</string>
+
+    <!-- Actualización -->
+    <string name="update_available_title">NUEVA VERSIÓN</string>
+    <string name="update_available_message">Liro %1$s ya está disponible. Trae arreglos para que la música siga sonando cuando YouTube cambia algo.</string>
+    <string name="update_size">%1$s · se descarga ahora</string>
+    <string name="update_action">Actualizar</string>
+    <string name="update_ignore">Ignorar</string>
+    <string name="update_working_title">ACTUALIZANDO</string>
+    <string name="update_working_message">Mantén Liro abierta mientras se descarga. Al terminar, Android te pedirá confirmar la instalación.</string>
+    <string name="update_step_connecting">Conectando con GitHub</string>
+    <string name="update_step_downloading">Descargando %1$s de %2$s</string>
+    <string name="update_step_verifying">Comprobando el archivo</string>
+    <string name="update_step_installing">Abriendo el instalador de Android</string>
+    <string name="update_permission_message">Para instalar la versión nueva, Android tiene que permitir que Liro instale apps. Solo se hace una vez.</string>
+    <string name="update_permission_action">Permitir en Ajustes</string>
+    <string name="update_pending_message">La versión %1$s ya está descargada. Instálala cuando quieras: tu música y tus descargas se conservan.</string>
+    <string name="update_install_action">Instalar</string>
+    <string name="update_later">Ahora no</string>
+    <string name="update_failed_title">NO SE PUDO</string>
+    <string name="update_failed_message">La descarga se cortó o el archivo no es válido. Revisa tu conexión y vuelve a intentarlo.</string>
+    <string name="update_done_title">LISTO</string>
+    <string name="update_done_message">Ya tienes Liro %1$s. Todo sigue en su sitio.</string>
+    <string name="update_done_action">Entendido</string>
 </resources>

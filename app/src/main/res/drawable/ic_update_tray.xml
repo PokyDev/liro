@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Descargando, capa fija: la bandeja. La flecha (ic_update_arrow) va encima y se anima aparte. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillAlpha="0.15" android:fillColor="#FF000000" android:pathData="M16,76 H104 V96 A8,8 0 0 1 96,104 H24 A8,8 0 0 1 16,96 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6" android:pathData="M16,70 V96 A8,8 0 0 0 24,104 H96 A8,8 0 0 0 104,96 V70" />
+</vector>

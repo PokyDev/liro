@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Comprobando / permiso de instalación: escudo con un visto. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillAlpha="0.15" android:fillColor="#FF000000" android:pathData="M60,10 L96,24 V56 C96,82 80,100 60,110 C40,100 24,82 24,56 V24 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6" android:pathData="M60,10 L96,24 V56 C96,82 80,100 60,110 C40,100 24,82 24,56 V24 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="8" android:pathData="M44,60 L56,72 L78,48" />
+</vector>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La actualización falló: círculo con una exclamación. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:fillAlpha="0.15" android:fillColor="#FF000000" android:pathData="M14,60 A46,46 0 1 1 106,60 A46,46 0 1 1 14,60 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6" android:pathData="M14,60 A46,46 0 1 1 106,60 A46,46 0 1 1 14,60 Z" />
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="9" android:pathData="M60,34 V64" />
+    <path android:fillColor="#FF000000" android:pathData="M54,82 A6,6 0 1 1 66,82 A6,6 0 1 1 54,82 Z" />
+</vector>

@@ -75,6 +75,16 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
         dataStore.edit { it[key] = (it[key] ?: 0) + 1 }
     }
 
+    /** Versión enviada al instalador del sistema; null cuando no hay ninguna pendiente. */
+    open val pendingUpdateVersion: Flow<String?>
+        get() = dataStore.data.map { it[SettingsKeys.PENDING_UPDATE_VERSION] }
+
+    open suspend fun setPendingUpdateVersion(version: String?) {
+        dataStore.edit {
+            if (version == null) it.remove(SettingsKeys.PENDING_UPDATE_VERSION) else it[SettingsKeys.PENDING_UPDATE_VERSION] = version
+        }
+    }
+
     private companion object {
         const val MAX_RECENT_SEARCHES = 20
     }

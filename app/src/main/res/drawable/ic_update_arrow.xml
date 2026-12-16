@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Descargando, capa animada: la flecha que baja hacia la bandeja (ic_update_tray). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="8" android:pathData="M60,14 V74 M40,54 L60,74 L80,54" />
+</vector>

@@ -25,6 +25,9 @@ object SettingsKeys {
     /** Búsquedas recientes, la más nueva primero, separadas por saltos de línea (una query no los tiene). */
     val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
 
+    /** Versión que Liro descargó y mandó al instalador: si al arrancar es la instalada, se anuncia el éxito. */
+    val PENDING_UPDATE_VERSION = stringPreferencesKey("pending_update_version")
+
     /** Cuántas canciones se pusieron desde cada sección de Inicio ([com.liro.model.HomeSection]): ordenan Inicio. */
     fun homeSectionPlays(section: String) = intPreferencesKey("home_plays_$section")
 }
