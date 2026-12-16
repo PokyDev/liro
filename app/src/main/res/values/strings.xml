@@ -5,6 +5,7 @@
     <string name="theme_to_light">Cambiar a tema claro</string>
     <string name="theme_to_dark">Cambiar a tema oscuro</string>
     <string name="back">Volver</string>
+    <string name="player_hide">Ocultar reproductor</string>
 
     <!-- Pestañas: la barra solo muestra iconos, estos textos son para TalkBack -->
     <string name="tab_home">Inicio</string>
@@ -15,7 +16,7 @@
     <string name="home_empty_title">EN SILENCIO</string>
     <string name="home_empty_message">Aquí verás lo último que escuchaste y música para descubrir.</string>
     <string name="search_empty_title">BUSCA TU MÚSICA</string>
-    <string name="search_empty_message">Toca la lupa y escucha algo. Aquí verás lo último que pusiste y lo que más suena en el mundo esta semana.</string>
+    <string name="search_empty_message">Toca la lupa y escucha algo. Aquí verás lo último que pusiste, lo que más escuchas y tus artistas favoritos.</string>
     <string name="search_empty_message_typing">Escribe el nombre de una canción o de un artista.</string>
 
     <!-- Buscar -->
@@ -26,12 +27,20 @@
     <string name="search_no_results_message">No encontramos nada para «%1$s». Prueba con otro nombre.</string>
     <string name="search_error_title">SIN CONEXIÓN</string>
     <string name="search_error_message">No pudimos buscar. Revisa tu conexión e inténtalo de nuevo.</string>
-    <string name="search_load_more">Cargar más</string>
+    <string name="search_clear">Borrar texto</string>
+    <string name="search_recent_action">buscar</string>
+    <string name="search_loading_more">Cargando más canciones</string>
     <string name="search_top_songs">Lo más escuchado</string>
-    <string name="search_this_week">Esta semana</string>
+    <string name="search_for_you">Por ti</string>
+    <string name="search_rank">Puesto %1$d</string>
     <string name="search_recent">Escuchadas últimamente</string>
-    <string name="search_top_artists">Los artistas del momento</string>
+    <string name="search_top_artists">Tus artistas favoritos</string>
     <string name="retry">Reintentar</string>
+    <plurals name="plays">
+        <item quantity="one">%1$s reproducción</item>
+        <item quantity="many">%1$s reproducciones</item>
+        <item quantity="other">%1$s reproducciones</item>
+    </plurals>
     <plurals name="views">
         <item quantity="one">%1$s vista</item>
         <item quantity="many">%1$s vistas</item>
@@ -46,6 +55,7 @@
     <!-- Reproductor -->
     <string name="player_play">Reproducir</string>
     <string name="player_pause">Pausar</string>
+    <string name="player_play_mini">Reproducir en el mini-reproductor</string>
     <string name="player_previous">Canción anterior</string>
     <string name="player_next">Canción siguiente</string>
     <string name="player_repeat">Repetir canción</string>
@@ -56,14 +66,17 @@
     <string name="player_expand">Abrir reproductor</string>
     <string name="player_minimize">Minimizar reproductor</string>
     <string name="player_maximize">Mostrar controles</string>
-    <string name="player_dock">Anclar abajo</string>
-    <string name="player_dock_top">Anclar arriba</string>
 
     <!-- Notificación del reproductor -->
     <string name="notification_channel">Reproducción</string>
     <string name="player_mode_once">Modo: parar al terminar. Toca para cambiar</string>
     <string name="player_mode_repeat">Modo: repetir canción. Toca para cambiar</string>
     <string name="player_mode_auto_next">Modo: pasar a la siguiente. Toca para cambiar</string>
+    <string name="player_mix_title">Mix de %1$s</string>
+    <string name="player_mix_next">A continuación</string>
+    <string name="player_mix_open">Ver el mix</string>
+    <string name="player_mix_now_playing">Sonando</string>
+    <string name="player_mix_error">No pudimos armar el mix. Revisa tu conexión.</string>
 
     <!-- Descargas: el botón se confirma con un segundo toque. Estos textos son para TalkBack. -->
     <string name="download">Descargar</string>
@@ -93,6 +106,12 @@
         <item quantity="many">Se eliminaron %1$d canciones</item>
         <item quantity="other">Se eliminaron %1$d canciones</item>
     </plurals>
+    <plurals name="downloads_started">
+        <item quantity="one">Descargando %1$d canción</item>
+        <item quantity="many">Descargando %1$d canciones</item>
+        <item quantity="other">Descargando %1$d canciones</item>
+    </plurals>
+    <string name="downloads_none">Ya estaban descargadas</string>
     <string name="library_folders">Carpetas</string>
     <string name="folder_empty">Vacía</string>
     <string name="folder_create_open">Crear carpeta</string>
@@ -143,4 +162,21 @@
     <string name="settings_section_playback">Reproducción</string>
     <string name="settings_always_auto_next">Avanzar siempre</string>
     <string name="settings_always_auto_next_description">Al terminar una canción pasa a la siguiente. El botón de avance automático queda siempre activado.</string>
+
+    <!-- Inicio -->
+    <string name="home_for_you">Canciones del momento</string>
+    <string name="home_for_you_subtitle">Para ti</string>
+    <string name="home_community">Playlists de la comunidad</string>
+    <string name="home_community_subtitle">Hechas por otros oyentes</string>
+    <string name="home_mixes">Mixes de canciones</string>
+    <string name="home_play_section">Reproducir %1$s desde el principio</string>
+    <string name="home_play_playlist">Reproducir la playlist %1$s</string>
+    <string name="home_page_previous">Página anterior</string>
+    <string name="home_page_next">Página siguiente</string>
+    <string name="home_page">Página %1$d de %2$d</string>
+    <string name="home_playlist_page">Playlist %1$d de %2$d</string>
+    <string name="home_playlist_meta">%1$s · %2$s</string>
+    <string name="home_section_error">No pudimos cargar esta sección.</string>
+    <string name="home_offline_title">SIN CONEXIÓN</string>
+    <string name="home_offline_message">No pudimos cargar Inicio. Revisa tu conexión o escucha lo que descargaste en tu Biblioteca.</string>
 </resources>

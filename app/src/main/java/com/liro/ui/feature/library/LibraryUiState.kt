@@ -23,20 +23,18 @@ data class LibraryUiState(
     val downloads: Map<String, DownloadState> = emptyMap(),
     /** Canción cuyo botón espera el segundo toque. Solo una a la vez. */
     val armedUrl: String? = null,
-    /** Canciones marcadas en el modo selección (deslizar a la derecha). Excluye a [selectedFolderIds]. */
+    /** Canciones marcadas en el modo selección (pulsación larga). Excluye a [selectedFolderIds]. */
     val selectedUrls: Set<String> = emptySet(),
     /** Carpetas marcadas. Marcar una canción las desmarca, y al revés: se borran de forma distinta. */
     val selectedFolderIds: Set<Long> = emptySet(),
     /** "Eliminar" del menú de selección espera el segundo toque. Excluye a [armedUrl]. */
     val deleteArmed: Boolean = false,
-    /** Fila deslizada a la izquierda que muestra su "Eliminar" (URL de la canción o [folderKey]). Solo una a la vez. */
-    val revealedKey: String? = null,
-    /** El "Eliminar" de [revealedKey] espera el segundo toque. Excluye a [armedUrl] y [deleteArmed]. */
-    val deleteArmedKey: String? = null,
     /** Nombre que se escribe en el menú de crear carpeta, ya limpio. */
     val folderName: String = "",
     /** "Crear" del menú de crear carpeta espera el segundo toque. */
     val createArmed: Boolean = false,
+    /** "Descargar" de la hoja de selección de Buscar espera el segundo toque. Excluye a los demás armados. */
+    val downloadSelectedArmed: Boolean = false,
     /** Aviso de éxito pendiente. null = nada que avisar. */
     val notice: LibraryNotice? = null,
     /** La carpeta de canciones y el espacio del dispositivo. null mientras se calcula. */
@@ -118,6 +116,8 @@ data class FolderContent(val songs: Int, val folders: Int)
 
 sealed interface LibraryNotice {
     data class SongsDeleted(val count: Int) : LibraryNotice
+    /** Descargas puestas en cola desde Buscar (0 = ya estaban todas). */
+    data class DownloadsStarted(val count: Int) : LibraryNotice
     data class FoldersDeleted(val count: Int) : LibraryNotice
     data class FolderCreated(val name: String) : LibraryNotice
     /** [folderName] null = a la raíz de la Biblioteca. */

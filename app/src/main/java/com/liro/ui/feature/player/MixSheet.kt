@@ -1,0 +1,227 @@
+package com.liro.ui.feature.player
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import com.liro.R
+import com.liro.model.Song
+import com.liro.ui.components.SongItem
+import com.liro.ui.components.SongListPlaceholder
+import com.liro.ui.components.highlighted
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * Las tres anclas del detalle: 0 Reproductor, 1 Portada (a todo el ancho, con la lista asomando), 2 Lista del mix. El
+ * arrastre la mueve siguiendo al dedo ([drag], [stepPx] por ancla) y al soltar siempre acaba en un ancla ([settle]):
+ * un gesto recorre como mucho una, nunca se queda a medias.
+ */
+@Stable
+class MixSheetState(private val scope: CoroutineScope, private val flingVelocityPx: Float) {
+    private val anim = Animatable(0f)
+    val value: Float get() = anim.value
+    /** El ancla en la que está o a la que va. */
+    val target: Int get() = anim.targetValue.roundToInt()
+    var stepPx = 1f
+    /** Hay un gesto en curso, empezado en el ancla [from]: hasta soltarlo, todo el arrastre es de la hoja. */
+    var dragging = false
+        private set
+    private var from = 0
+
+    fun drag(delta: Float) {
+        if (!dragging) {
+            dragging = true
+            from = target
+        }
+        val v = (anim.value - delta / stepPx).coerceIn((from - 1f).coerceAtLeast(0f), (from + 1f).coerceAtMost(LIST))
+        // Sin despachar, como el arrastre del detalle: cada paso se aplica ya y en orden.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { anim.snapTo(v) }
+    }
+
+    /** Rápido o pasado [THRESHOLD]: al ancla siguiente en esa dirección. Si no, vuelve a la de partida. */
+    suspend fun settle(velocity: Float) {
+        if (!dragging) return
+        dragging = false
+        val moved = anim.value - from
+        val anchor = when {
+            velocity < -flingVelocityPx || (velocity <= flingVelocityPx && moved > THRESHOLD) -> from + 1
+            velocity > flingVelocityPx || moved < -THRESHOLD -> from - 1
+            else -> from
+        }.coerceIn(0, LIST.toInt())
+        anim.animateTo(anchor.toFloat(), SPRING)
+    }
+
+    fun animateTo(anchor: Int) {
+        dragging = false
+        scope.launch { anim.animateTo(anchor.toFloat(), SPRING) }
+    }
+
+    suspend fun reset() {
+        dragging = false
+        anim.snapTo(0f)
+    }
+
+    /**
+     * La lista se desplaza sola (también en la Portada, donde asoma); con la lista al principio, bajar mueve la hoja.
+     * Si el dedo vuelve a subir, la hoja regresa primero a su ancla antes de que la lista se desplace otra vez.
+     */
+    val nestedScroll = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (!dragging || available.y >= 0f) return Offset.Zero
+            val room = (from - anim.value) * stepPx
+            if (room <= 0f) return Offset.Zero
+            val y = available.y.coerceAtLeast(-room)
+            drag(y)
+            return Offset(0f, y)
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+            drag(available.y)
+            return Offset(0f, available.y)
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            if (!dragging) return Velocity.Zero
+            settle(available.y)
+            return available
+        }
+    }
+
+    private companion object {
+        const val LIST = 2f
+        /** Fracción del paso entre anclas que basta para pasar a la siguiente. */
+        const val THRESHOLD = 0.15f
+        val SPRING = spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)
+    }
+}
+
+/** Lo que asoma de la hoja bajo los controles del reproductor. */
+val MixPeekHeight = 64.dp
+
+/**
+ * La hoja del mix: su borde (asa y "Mix de …") asoma bajo el reproductor y tocarlo la abre; abierta, la lista de la cola
+ * con la canción que suena resaltada. [showList]: la lista se compone solo cuando hace falta.
+ */
+@Composable
+fun MixSheet(
+    mix: List<Song>,
+    mixIndex: Int,
+    seedTitle: String?,
+    loading: Boolean,
+    showList: Boolean,
+    open: Boolean,
+    nestedScroll: NestedScrollConnection,
+    onOpen: () -> Unit,
+    onSongClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        // Sin esquinas redondeadas: recta como el mini-player.
+        modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        val title = seedTitle?.let { highlighted(stringResource(R.string.player_mix_title, "\u0000"), it) }
+            ?: AnnotatedString(stringResource(R.string.player_mix_next))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(MixPeekHeight)
+                .clickable(onClickLabel = stringResource(R.string.player_mix_open), onClick = onOpen),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
+        if (showList) MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick)
+    }
+}
+
+@Composable
+private fun MixList(
+    mix: List<Song>,
+    mixIndex: Int,
+    loading: Boolean,
+    open: Boolean,
+    nestedScroll: NestedScrollConnection,
+    onSongClick: (Int) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    // Al asomar la lista se ve la que suena (con la anterior arriba).
+    LaunchedEffect(open) { if (open) listState.scrollToItem((mixIndex - 1).coerceAtLeast(0)) }
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(bottom = bottom),
+        modifier = Modifier.fillMaxSize().nestedScroll(nestedScroll),
+    ) {
+        itemsIndexed(mix) { index, song ->
+            // Por posición: si la misma canción aparece dos veces, solo se resalta la que suena.
+            SongItem(song = song, onClick = { onSongClick(index) }, current = index == mixIndex)
+        }
+        when {
+            loading -> item { SongListPlaceholder(4) }
+            // Solo la semilla y nada más que añadir: sin red y sin descargas.
+            mix.size <= 1 -> item {
+                Text(
+                    text = stringResource(R.string.player_mix_error),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
+                )
+            }
+        }
+    }
+}

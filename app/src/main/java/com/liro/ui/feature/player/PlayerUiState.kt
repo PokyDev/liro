@@ -23,6 +23,13 @@ data class PlayerUiState(
     val hasNext: Boolean = false,
     /** La canción está en una lista: el avance automático tiene a dónde ir. */
     val canAutoNext: Boolean = false,
+    /** La cola: el mix de la canción que se tocó, y dónde va (-1 sin canción). */
+    val mix: List<Song> = emptyList(),
+    val mixIndex: Int = -1,
+    /** La canción de la que salió el mix ("Mix de …"). */
+    val mixSeedTitle: String? = null,
+    /** Armando el mix de la canción tocada: la lista muestra filas esqueleto. */
+    val mixLoading: Boolean = false,
     /** Modo y posición del mini-player; null hasta leerlos de DataStore (así no aparece en un sitio y salta a otro). */
     val miniPlayer: MiniPlayerLayout? = null,
 )

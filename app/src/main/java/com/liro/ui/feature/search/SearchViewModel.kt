@@ -2,8 +2,8 @@ package com.liro.ui.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.liro.data.repository.ChartRepository
 import com.liro.data.repository.ListeningRepository
+import com.liro.data.repository.SettingsRepository
 import com.liro.data.repository.SongRepository
 import com.liro.model.Song
 import com.liro.model.SongPage
@@ -32,7 +32,7 @@ import javax.inject.Inject
 class SearchViewModel @Inject constructor(
     private val repository: SongRepository,
     listening: ListeningRepository,
-    private val charts: ChartRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     // La query se actualiza al instante (el campo de texto la lee de aquí); la búsqueda va detrás.
@@ -49,8 +49,8 @@ class SearchViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { listening.recent.collect { recent -> updateHome { it.copy(recent = recent) } } }
-        viewModelScope.launch { charts.chart.collect { chart -> updateHome { it.copy(chart = chart) } } }
-        refreshChart()
+        viewModelScope.launch { listening.favorites.collect { favorites -> updateHome { it.copy(favorites = favorites) } } }
+        viewModelScope.launch { settings.recentSearches.collect { recent -> _uiState.update { it.copy(recentSearches = recent) } } }
         viewModelScope.launch {
             val query = _uiState.map { it.query.trim() }
                 .distinctUntilChanged()
@@ -58,8 +58,10 @@ class SearchViewModel @Inject constructor(
             // collectLatest cancela la búsqueda anterior si llega otra query.
             combine(query, retries) { q, _ -> q }.collectLatest { q ->
                 loadMoreJob?.cancel()
-                if (q.length < MIN_QUERY_LENGTH) return@collectLatest setResults(SearchResults.Idle)
-                setResults(SearchResults.Loading)
+                if (q.length < MIN_QUERY_LENGTH) {
+                    return@collectLatest _uiState.update { it.copy(results = SearchResults.Idle, searchedQuery = "") }
+                }
+                _uiState.update { it.copy(results = SearchResults.Loading, searchedQuery = q) }
                 val results = try {
                     val page = repository.search(q)
                     buffer = page.songs
@@ -81,13 +83,27 @@ class SearchViewModel @Inject constructor(
     /** La X: todo vuelve a como estaba al entrar. */
     fun onCloseSearch() {
         loadMoreJob?.cancel()
-        _uiState.update { SearchUiState(home = it.home) }
+        _uiState.update { SearchUiState(home = it.home, recentSearches = it.recentSearches) }
     }
 
-    /** Salir de la pestaña recoge el campo, pero conserva lo buscado para cuando vuelvas. */
-    fun onLeaveTab() = _uiState.update { it.copy(isSearchOpen = false) }
+    /** Salir de la pestaña recoge el campo y suelta la selección, pero conserva lo buscado para cuando vuelvas. */
+    fun onLeaveTab() = _uiState.update { it.copy(isSearchOpen = false, selected = emptyMap()) }
+
+    /** Deslizar una fila a la derecha (o tocarla con algo marcado) la marca o desmarca para descargar. */
+    fun onToggleSelected(song: Song) = _uiState.update {
+        it.copy(selected = if (song.url in it.selected) it.selected - song.url else it.selected + (song.url to song))
+    }
+
+    /** Back, tocar fuera o tras descargar. */
+    fun onClearSelection() = _uiState.update { it.copy(selected = emptyMap()) }
 
     fun onQueryChange(query: String) = _uiState.update { it.copy(query = query) }
+
+    /** Se tocó un resultado o se pulsó Buscar: lo escrito pasa a las búsquedas recientes. */
+    fun onSaveSearch() {
+        val q = _uiState.value.query.trim()
+        if (q.length >= MIN_QUERY_LENGTH) viewModelScope.launch { settings.addRecentSearch(q) }
+    }
 
     fun onRetry() = retries.update { it + 1 }
 
@@ -100,8 +116,9 @@ class SearchViewModel @Inject constructor(
             return setResults(success())
         }
         val fetch = next ?: return
-        setResults(current.copy(isLoadingMore = true))
+        setResults(current.copy(isLoadingMore = true, loadMoreFailed = false))
         loadMoreJob = viewModelScope.launch {
+            var failed = false
             try {
                 val page = fetch()
                 buffer = buffer + page.songs.filter { song -> buffer.none { it.url == song.url } }
@@ -110,13 +127,13 @@ class SearchViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Sin red: la lista queda como estaba y el botón vuelve para reintentar.
+                failed = true // sin red: la lista queda como estaba y el pie ofrece Reintentar
             }
-            setResults(success())
+            setResults(success().copy(loadMoreFailed = failed))
         }
     }
 
-    private fun success() =SearchResults.Success(
+    private fun success() = SearchResults.Success(
         songs = buffer.take(visible),
         canLoadMore = visible < buffer.size || next != null,
     )
@@ -124,19 +141,6 @@ class SearchViewModel @Inject constructor(
     private fun setResults(results: SearchResults) = _uiState.update { it.copy(results = results) }
 
     private fun updateHome(change: (SearchHome) -> SearchHome) = _uiState.update { it.copy(home = change(it.home)) }
-
-    /** Una vez por apertura de la app (el ViewModel vive con la Activity). Sin red, queda el ranking guardado. */
-    private fun refreshChart() = viewModelScope.launch {
-        updateHome { it.copy(isChartLoading = true) }
-        try {
-            charts.refresh()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e.printStackTrace() // en logcat (System.err): si YouTube cambia algo, aquí se ve por qué
-        }
-        updateHome { it.copy(isChartLoading = false) }
-    }
 
     private companion object {
         const val MIN_QUERY_LENGTH = 2

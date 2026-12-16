@@ -17,16 +17,13 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 
 /**
- * "Tocar fuera cierra": mientras hay algo abierto (selección de la Biblioteca, su 🗑), un toque en cualquier sitio
+ * "Tocar fuera cierra": mientras hay algo marcado (en Buscar o en la Biblioteca), un toque en cualquier sitio
  * salvo lo marcado con [keepOnTap] lo cierra y no hace nada más (el toque se consume antes de llegar a los hijos).
  * Arrastrar o desplazar no cuenta: solo un toque que no pasa del touch slop.
  */
 class DismissOnTapState {
     internal val kept = mutableMapOf<Any, LayoutCoordinates>()
     internal var root: LayoutCoordinates? = null
-
-    /** El último cierre vino de un toque fuera: el 🗑 se va con un fundido en vez de deslizarse. Lo consume quien lo use. */
-    var fadeHide = false
 
     internal fun isKept(position: Offset): Boolean {
         val point = root?.takeIf { it.isAttached }?.localToRoot(position) ?: return false
@@ -60,7 +57,7 @@ fun Modifier.dismissOnTap(state: DismissOnTapState, enabled: Boolean, onDismiss:
     }
 }
 
-/** Lo que sí responde a su toque mientras hay algo abierto (el ⋮, su menú, el 🗑, las filas al seleccionar). */
+/** Lo que sí responde a su toque mientras hay algo abierto (el ⋮, su menú, las filas al seleccionar). */
 @Composable
 fun Modifier.keepOnTap(): Modifier {
     val state = LocalDismissOnTap.current ?: return this

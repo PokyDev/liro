@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
@@ -14,11 +15,16 @@ object SettingsKeys {
     /** El contenedor de almacenamiento de la Biblioteca, expandido o minimizado. */
     val STORAGE_EXPANDED = booleanPreferencesKey("storage_card_expanded")
 
-    /** El mini-player: minimizado, dónde está anclado (nombre de MiniPlayerDock). */
+    /** El mini-player, minimizado o no. */
     val MINI_PLAYER_COMPACT = booleanPreferencesKey("mini_player_compact")
-    val MINI_PLAYER_DOCK = stringPreferencesKey("mini_player_dock")
 
     /** Ajustes: tema oscuro y Avance automático siempre activado. */
     val DARK_THEME = booleanPreferencesKey("dark_theme")
     val ALWAYS_AUTO_NEXT = booleanPreferencesKey("always_auto_next")
+
+    /** Búsquedas recientes, la más nueva primero, separadas por saltos de línea (una query no los tiene). */
+    val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+
+    /** Cuántas canciones se pusieron desde cada sección de Inicio ([com.liro.model.HomeSection]): ordenan Inicio. */
+    fun homeSectionPlays(section: String) = intPreferencesKey("home_plays_$section")
 }

@@ -46,7 +46,7 @@ import javax.inject.Inject
 
 /**
  * Dueño del reproductor: la música sigue con la app cerrada y se controla desde la notificación, la pantalla de bloqueo
- * y los auriculares. La cola es la playlist de ExoPlayer; la UI la llena con su lista (hoy, los resultados de búsqueda).
+ * y los auriculares. La cola es la playlist de ExoPlayer: el mix de la canción que se tocó (lo arma PlayerViewModel).
  * Notificación: ⏮ ⏯ ⏭ + Modo y Cerrar. Sin lista, Anterior/Siguiente desaparecen dejando su hueco.
  */
 @OptIn(UnstableApi::class)

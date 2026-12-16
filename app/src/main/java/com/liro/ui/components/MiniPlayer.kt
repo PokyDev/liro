@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +45,13 @@ import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
 
 /**
- * El detalle de la canción en pequeño, flotando sobre la barra de navegación: portada, ondas y los mismos controles,
- * en el mismo orden. Tocar portada o título vuelve al detalle; la X para la música.
- * [compact] lo reduce a una fila centrada (portada, ondas más grandes, play/pausa, maximizar y X), sin título, progreso
+ * El detalle de la canción en pequeño, en una barra a todo el ancho sobre la de navegación: portada, ondas y los mismos
+ * controles, en el mismo orden. Tocar portada o título vuelve al detalle; la X para la música.
+ * [compact] lo reduce a una fila (portada, ondas más grandes, play/pausa, maximizar y X), sin título, progreso
  * ni el resto de controles.
- * Se desliza al otro anclaje desde cualquier punto: el gesto lo pone quien lo coloca (FloatingMiniPlayer).
- * [hasPrevious]/[hasNext]/[canAutoNext] siguen a la lista de la búsqueda: sin lista, no hay a dónde ir.
+ * Deslizarlo hacia arriba abre el detalle: el gesto lo pone quien lo coloca (LiroNavHost).
+ * [hasPrevious]/[hasNext]/[canAutoNext] siguen a la cola (el mix): mientras llega, no hay a dónde ir.
+ * También va arriba del detalle cuando este muestra la lista del mix.
  */
 @Composable
 fun MiniPlayer(
@@ -91,19 +93,18 @@ fun MiniPlayer(
     val artworkSize = if (shownCompact) 40.dp else 48.dp
     // Sin título, las ondas ocupan su hueco.
     val waveHeight = if (shownCompact) 32.dp else 20.dp
-    // Un tono por encima de la barra (surfaceContainer): se lee como una capa flotante sin necesitar sombra.
+    // Pegado a los bordes como la barra de navegación, un tono por encima de ella (surfaceContainer) para distinguirse.
     Surface(
-        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        // Dentro de la Surface, para que fondo y forma sigan a la medida animada. Centrado: no deriva al estrecharse.
+        // Dentro de la Surface, para que el fondo siga al alto animado.
         Column(
             Modifier
-                .animateContentSize(tween(RESIZE_MS, easing = FastOutSlowInEasing), alignment = Alignment.TopCenter)
-                .width(if (shownCompact) 340.dp else 420.dp)
+                .animateContentSize(tween(RESIZE_MS, easing = FastOutSlowInEasing), alignment = Alignment.BottomCenter)
+                .fillMaxWidth()
                 .graphicsLayer { alpha = contentAlpha.value }
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
@@ -182,6 +183,12 @@ fun MiniPlayer(
         }
     }
 }
+
+/**
+ * Alto del mini-player mientras se ve: las listas lo suman a su relleno inferior para poder subir la última fila por
+ * encima de él (el mini-player se superpone al contenido, no le quita sitio).
+ */
+val LocalMiniPlayerInset = compositionLocalOf { 0.dp }
 
 private const val FADE_OUT_MS = 100
 private const val FADE_IN_MS = 200

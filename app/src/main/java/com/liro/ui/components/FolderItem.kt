@@ -26,7 +26,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -39,7 +38,6 @@ import com.liro.ui.theme.LiroTheme
 /**
  * Fila de carpeta, con la misma medida y márgenes que [SongItem] para que las dos listas se lean como una:
  * en vez de portada, un cuadro con la carpeta en el acento; al final, un chevron que indica que se entra en ella.
- * [chevronVisible] false lo funde (mientras el 🗑 asoma sobre ese extremo, para que no choquen).
  * [highlighted]: es el destino de lo que se arrastra (relleno y borde del acento, con fundido).
  */
 @Composable
@@ -52,13 +50,10 @@ fun FolderItem(
     /** Encima del cuadro (p. ej. la marca de seleccionada): no ocupa ancho, así la fila no se mueve. */
     iconOverlay: (@Composable BoxScope.() -> Unit)? = null,
     edgePadding: Dp = 20.dp,
-    chevronVisible: Boolean = true,
     highlighted: Boolean = false,
 ) {
     val highlight = animateFloatAsState(if (highlighted) 1f else 0f, tween(150, easing = EaseInOut), label = "folderHighlight")
     val accent = MaterialTheme.colorScheme.tertiary
-    // Leído solo al dibujar: el fundido no recompone la fila.
-    val chevronAlpha = animateFloatAsState(if (chevronVisible) 1f else 0f, tween(200, easing = EaseInOut), label = "chevronAlpha")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -103,7 +98,7 @@ fun FolderItem(
             painter = painterResource(R.drawable.ic_expand_more),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.rotate(-90f).graphicsLayer { alpha = chevronAlpha.value },
+            modifier = Modifier.rotate(-90f),
         )
     }
 }

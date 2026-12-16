@@ -2,13 +2,19 @@ package com.liro.ui.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liro.data.repository.MixRepository
 import com.liro.data.repository.SettingsRepository
-import com.liro.model.MiniPlayerDock
 import com.liro.model.MiniPlayerLayout
 import com.liro.model.Song
+import com.liro.model.SongPage
 import com.liro.player.PlaybackMode
+import com.liro.player.PlaybackState
 import com.liro.player.PlayerConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,12 +35,24 @@ import javax.inject.Inject
 class PlayerViewModel @Inject constructor(
     private val connection: PlayerConnection,
     private val settings: SettingsRepository,
+    private val mixes: MixRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    /** Armar el mix o pedir más: uno a la vez, y una canción nueva cancela lo de la anterior. */
+    private var mixJob: Job? = null
+    private var mixNext: (suspend () -> SongPage)? = null
+    /** La semilla del mix que este ViewModel ya armó: si la app se cerró, el de la cola se rehace una vez. */
+    private var mixFor: String? = null
+
     init {
+        // Cerca del final del mix se piden más canciones: el mix no se acaba.
+        viewModelScope.launch {
+            connection.state.distinctUntilChanged { a, b -> a.queueIndex == b.queueIndex && a.queue.size == b.queue.size }
+                .collect { if (it.queueIndex >= 0 && it.queueIndex >= it.queue.size - LOAD_AHEAD) loadMoreMix(it) }
+        }
         viewModelScope.launch {
             settings.miniPlayerLayout.collect { layout -> _uiState.update { it.copy(miniPlayer = layout) } }
         }
@@ -61,6 +79,9 @@ class PlayerViewModel @Inject constructor(
                         hasPrevious = playback.hasPrevious,
                         hasNext = playback.hasNext,
                         canAutoNext = playback.hasQueue && !locked,
+                        mix = playback.queue,
+                        mixIndex = playback.queueIndex,
+                        mixSeedTitle = playback.mixSeedTitle,
                     )
                 }
             }.collect {}
@@ -82,13 +103,55 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Toca una canción de [queue]: suena y [queue] pasa a ser la cola. Si ya sonaba, solo se actualiza la cola. */
-    fun load(song: Song, queue: List<Song>) {
-        if (_uiState.value.song?.url == song.url) syncQueue(queue) else connection.play(song, queue)
+    /**
+     * Toca una canción: suena ya y su mix pasa a ser la cola en cuanto llega. [local] son las canciones de la carpeta
+     * de donde se tocó, que van primero (vacío desde Buscar); con [keepOrder] (Inicio), en su orden. Si ya sonaba, sigue
+     * con su mix.
+     */
+    fun load(song: Song, local: List<Song> = emptyList(), keepOrder: Boolean = false) {
+        if (_uiState.value.song?.url == song.url) return
+        connection.play(song)
+        mixNext = null
+        mixFor = song.url
+        mixJob?.cancel()
+        _uiState.update { it.copy(mixLoading = true) }
+        mixJob = viewModelScope.launch {
+            try {
+                val mix = mixes.mix(song, local, keepOrder)
+                connection.syncQueue(mix.songs)
+                mixNext = mix.next
+            } finally {
+                // Cancelado por otra canción: el estado ya es de esa.
+                if (currentCoroutineContext().isActive) _uiState.update { it.copy(mixLoading = false) }
+            }
+        }
     }
 
-    /** La lista de la pantalla cambió: la cola la sigue (si la canción ya no está, queda sola). */
-    fun syncQueue(queue: List<Song>) = connection.syncQueue(queue)
+    /** Toca una canción de la lista del mix. */
+    fun onMixSongClick(index: Int) = connection.skipTo(index)
+
+    private fun loadMoreMix(playback: PlaybackState) {
+        if (mixJob?.isActive == true) return
+        val next = mixNext
+        val seedUrl = playback.mixSeedUrl
+        // Sin página siguiente porque la app se cerró: se rehace el mix desde la semilla (una vez).
+        if (next == null && (seedUrl == null || seedUrl == mixFor)) return
+        mixFor = seedUrl ?: mixFor
+        mixJob = viewModelScope.launch {
+            try {
+                val page = next?.invoke() ?: mixes.resume(
+                    playback.queue.firstOrNull { it.url == seedUrl } ?: Song(seedUrl!!, playback.mixSeedTitle.orEmpty(), "", -1),
+                    playback.queue,
+                )
+                mixNext = page.next
+                connection.append(page.songs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Sin red: se reintenta al cambiar de canción.
+            }
+        }
+    }
 
     fun onPlayPause() = connection.playPause()
 
@@ -114,12 +177,6 @@ class PlayerViewModel @Inject constructor(
         saveMiniPlayer(layout.copy(compact = !layout.compact))
     }
 
-    /** El mini-player se deslizó al otro anclaje. */
-    fun onMiniPlayerMoved(dock: MiniPlayerDock) {
-        val layout = _uiState.value.miniPlayer ?: return
-        saveMiniPlayer(layout.copy(dock = dock))
-    }
-
     // Se aplica ya en el estado: la UI no espera a DataStore.
     private fun saveMiniPlayer(layout: MiniPlayerLayout) {
         _uiState.update { it.copy(miniPlayer = layout) }
@@ -129,9 +186,11 @@ class PlayerViewModel @Inject constructor(
     /** La X del mini-player: la música para y la notificación desaparece. */
     fun onClose() = connection.close()
 
-    // La app se cierra: la lista de búsqueda se va con ella, así que la canción queda sola en la notificación.
-    override fun onCleared() {
-        connection.syncQueue(emptyList())
-        connection.release()
+    // La app se cierra: el mix sigue en el servicio.
+    override fun onCleared() = connection.release()
+
+    private companion object {
+        /** Canciones que faltan para el final del mix cuando se piden más. */
+        const val LOAD_AHEAD = 3
     }
 }

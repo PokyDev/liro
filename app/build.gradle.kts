@@ -15,8 +15,8 @@ android {
         applicationId = "com.liro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1-alpha"
+        versionCode = 3
+        versionName = "1.2-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -36,6 +36,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Paquete propio (com.liro.debug): convive con el release en el mismo teléfono, cada una con sus datos.
+            applicationIdSuffix = ".debug"
+        }
         release {
             // R8: optimiza, quita código y recursos sin usar. Compose en release (sin esto ni debug) es mucho más fluido.
             isMinifyEnabled = true

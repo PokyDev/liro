@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo en debug: icono sobre Mint oscurecido en vez de Charcoal, para distinguirlo del release. -->
+<resources>
+    <color name="ic_launcher_background">#006C4C</color>
+</resources>

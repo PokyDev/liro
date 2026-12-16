@@ -1,5 +1,14 @@
 package com.liro.ui.components
 
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -18,13 +27,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -36,6 +58,8 @@ import coil3.size.Size
 import com.liro.R
 import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
+import kotlin.math.PI
+import kotlin.math.sin
 
 internal val ThumbnailShape = RoundedCornerShape(8.dp)
 
@@ -46,24 +70,49 @@ fun SongItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
-    /** Antes de la portada (p. ej. el puesto en el top). Trae su propio espacio con la portada, para poder animarlo. */
-    leading: (@Composable () -> Unit)? = null,
     /** Encima de la portada (p. ej. la marca de seleccionada): no ocupa ancho, así la fila no se mueve. */
     artworkOverlay: (@Composable BoxScope.() -> Unit)? = null,
     /** Margen con los bordes (la Biblioteca usa el de su tarjeta de almacenamiento). */
     edgePadding: Dp = 20.dp,
+    /** Escuchas del usuario: si viene, ocupa el lugar de las vistas. */
+    plays: Int? = null,
+    /** Reproducir sin abrir el detalle ([QuickPlayButton]), antes de [trailing]. */
+    quickPlay: (@Composable () -> Unit)? = null,
+    /** Si es la que suena. null: lo decide [LocalNowPlaying] por la URL (el mix lo da por posición). */
+    current: Boolean? = null,
 ) {
+    val hasButtons = quickPlay != null || trailing != null
+    val nowPlaying = LocalNowPlaying.current
+    val byUrl by remember(song.url, nowPlaying) { derivedStateOf { nowPlaying.value.url == song.url } }
+    val isCurrent = current ?: byUrl
+    // Cada fila anima lo suyo: al pasar de una canción a otra, una se apaga mientras la siguiente se enciende.
+    val progress = animateFloatAsState(if (isCurrent) 1f else 0f, tween(400, easing = EaseInOut), label = "nowPlaying")
+    val shown by remember { derivedStateOf { progress.value > 0f } }
+    val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
+    val nowPlayingLabel = stringResource(R.string.player_mix_now_playing)
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .drawBehind { drawRect(highlight.copy(alpha = highlight.alpha * progress.value)) }
+            .semantics { if (isCurrent) stateDescription = nowPlayingLabel }
             .clickable(onClick = onClick)
             // Con botón al final, su icono queda alineado con los del header (a 20 dp del borde).
-            .padding(start = edgePadding, end = if (trailing != null) 8.dp else edgePadding, top = 10.dp, bottom = 10.dp),
+            .padding(start = edgePadding, end = if (hasButtons) 8.dp else edgePadding, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        leading?.invoke()
         Box(Modifier.size(56.dp).clip(ThumbnailShape), contentAlignment = Alignment.Center) {
             Artwork(song.shownThumbnail, Modifier.fillMaxSize())
+            if (shown) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = progress.value }
+                        .background(Color.Black.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayingBars(playing = { isCurrent && nowPlaying.value.playing })
+                }
+            }
             artworkOverlay?.invoke(this)
         }
         Spacer(Modifier.width(16.dp))
@@ -83,7 +132,7 @@ fun SongItem(
                 overflow = TextOverflow.Ellipsis,
             )
             val meta = listOfNotNull(
-                song.viewCount.takeIf { it >= 0 }?.let { viewsLabel(it) },
+                if (plays != null) playsLabel(plays) else song.viewCount.takeIf { it >= 0 }?.let { viewsLabel(it) },
                 formatDuration(song.durationSeconds * 1000).ifEmpty { null },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) {
@@ -96,12 +145,63 @@ fun SongItem(
                 )
             }
         }
-        if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
-            trailing()
+        if (hasButtons) Spacer(Modifier.width(8.dp))
+        quickPlay?.invoke()
+        trailing?.invoke()
+    }
+}
+
+/** La canción que suena (o carga) y si avanza: la pone `LiroNavHost`; cada [SongItem] la compara con la suya. */
+data class NowPlaying(val url: String? = null, val playing: Boolean = false)
+
+val LocalNowPlaying = staticCompositionLocalOf<State<NowPlaying>> { mutableStateOf(NowPlaying()) }
+
+/**
+ * Tres barras blancas sobre la portada de la que suena. Sonando suben y bajan cada una a su ritmo; en pausa (o sin
+ * animaciones del sistema) se posan en su forma fija. Todo se lee al dibujar: no recompone en cada frame.
+ */
+@Composable
+private fun PlayingBars(playing: () -> Boolean) {
+    val animationsOff = rememberAnimationsOff()
+    val activity = animateFloatAsState(if (playing() && !animationsOff) 1f else 0f, tween(300), label = "barsActivity")
+    val phase: () -> Float = if (animationsOff) {
+        { 0f }
+    } else {
+        val value = rememberInfiniteTransition(label = "bars").animateFloat(
+            initialValue = 0f,
+            targetValue = TWO_PI,
+            animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
+            label = "barsPhase",
+        )
+        value::value
+    }
+    Canvas(Modifier.size(24.dp)) {
+        val unit = size.width / 24f
+        val t = activity.value
+        val p = phase()
+        BARS.forEach { (x, rest, speed, offset) ->
+            // Frecuencias enteras: al volver la fase a 0 cada barra está donde empezó y el ciclo no salta.
+            val moving = lerp(3f, 14f, (sin(p * speed + offset) + 1f) / 2f)
+            val h = lerp(rest, moving, t)
+            drawLine(
+                color = Color.White,
+                start = Offset(x * unit, 18f * unit),
+                end = Offset(x * unit, (18f - h) * unit),
+                strokeWidth = 2.5f * unit,
+                cap = StrokeCap.Round,
+            )
         }
     }
 }
+
+private const val TWO_PI = (2 * PI).toFloat()
+
+/** x, alto en reposo, vueltas por ciclo y desfase (en unidades del icono de 24). */
+private val BARS = listOf(
+    floatArrayOf(6f, 8f, 2f, 0f),
+    floatArrayOf(12f, 13f, 3f, 1.9f),
+    floatArrayOf(18f, 5f, 1f, 4.1f),
+)
 
 /** Forma de [SongItem] mientras llegan los resultados. [alpha] lo anima la lista para que todas pulsen a la vez. */
 @Composable
@@ -123,6 +223,21 @@ fun SongItemPlaceholder(alpha: () -> Float, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth(0.3f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(block))
         }
+    }
+}
+
+/** [count] filas con la forma de [SongItem], latiendo a la vez, mientras llega la lista. */
+@Composable
+fun SongListPlaceholder(count: Int, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "skeletonAlpha",
+    )
+    Column(modifier) {
+        repeat(count) { SongItemPlaceholder(alpha = { alpha }) }
     }
 }
 
@@ -151,6 +266,9 @@ fun Artwork(url: String?, modifier: Modifier = Modifier, placeholderUrl: String?
 @Composable
 fun viewsLabel(count: Long): String =
     pluralStringResource(R.plurals.views, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), formatCount(count))
+
+@Composable
+fun playsLabel(count: Int): String = pluralStringResource(R.plurals.plays, count, formatCount(count.toLong()))
 
 @Preview(name = "Oscuro")
 @Composable

@@ -60,7 +60,7 @@ import com.liro.R
 import com.liro.ui.theme.LiroTheme
 import kotlinx.coroutines.launch
 
-/** ⋮ del modo selección de la Biblioteca: late como la lupa para que se note y abre [SelectionSheet]. */
+/** ⋮ del modo selección (Biblioteca y Buscar): late como la lupa para que se note y abre [SelectionSheet]. */
 @Composable
 fun SelectionMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     IconButton(onClick = onClick, modifier = modifier.keepOnTap()) {
@@ -69,18 +69,21 @@ fun SelectionMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /**
- * Hoja inferior del ⋮, con el estilo de la de crear carpeta: "Mover a" (las carpetas posibles, como árbol) y "Eliminar"
- * (relleno siempre visible). Mover es un solo toque y baja la hoja: se deshace moviendo otra vez.
- * Eliminar pide dos toques: el primero lo cambia a "¿Seguro?" con un velo que se retira en [DOWNLOAD_CONFIRM_MS];
- * si se acaba, el ViewModel lo desarma y no se borra nada. El segundo borra lo marcado y baja la hoja.
+ * Hoja inferior del ⋮, con el estilo de la de crear carpeta: "Mover a" (las carpetas posibles, como árbol; solo si hay)
+ * y la acción principal a todo el ancho, con relleno siempre visible ("Eliminar" en la Biblioteca, "Descargar" en Buscar).
+ * Mover es un solo toque y baja la hoja: se deshace moviendo otra vez.
+ * La acción pide dos toques: el primero la cambia a "¿Seguro?" con un velo que se retira en [DOWNLOAD_CONFIRM_MS];
+ * si se acaba, el ViewModel la desarma y no pasa nada. El segundo la hace sobre lo marcado y baja la hoja.
  * Se cierra también tocando el velo, deslizando el asa hacia abajo o con Back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionSheet(
     open: Boolean,
-    deleteArmed: Boolean,
-    onDeleteClick: () -> Unit,
+    actionLabel: String,
+    actionTone: ConfirmTone,
+    actionArmed: Boolean,
+    onActionClick: () -> Unit,
     moveTargets: List<MoveTarget>,
     onMoveTo: (Long) -> Unit,
     onDismiss: () -> Unit,
@@ -95,16 +98,18 @@ fun SelectionSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         SelectionSheetContent(
-            deleteArmed = deleteArmed,
+            actionLabel = actionLabel,
+            actionTone = actionTone,
+            actionArmed = actionArmed,
             moveTargets = moveTargets,
             onMoveTo = { id ->
                 onMoveTo(id)
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             },
-            onDeleteClick = {
-                val deletes = deleteArmed // el segundo toque borra: el aviso de abajo lo confirma
-                onDeleteClick()
-                if (deletes) scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+            onActionClick = {
+                val confirms = actionArmed // el segundo toque la hace: el aviso de abajo lo confirma
+                onActionClick()
+                if (confirms) scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             },
         )
     }
@@ -112,8 +117,10 @@ fun SelectionSheet(
 
 @Composable
 private fun SelectionSheetContent(
-    deleteArmed: Boolean,
-    onDeleteClick: () -> Unit,
+    actionLabel: String,
+    actionTone: ConfirmTone,
+    actionArmed: Boolean,
+    onActionClick: () -> Unit,
     moveTargets: List<MoveTarget> = emptyList(),
     onMoveTo: (Long) -> Unit = {},
 ) {
@@ -129,7 +136,15 @@ private fun SelectionSheetContent(
             MoveTargets(moveTargets, onMoveTo)
         }
         Spacer(Modifier.height(20.dp))
-        ConfirmDeleteButton(deleteArmed, onDeleteClick, Modifier.fillMaxWidth(), filled = true)
+        ConfirmButton(
+            label = actionLabel,
+            armedLabel = stringResource(R.string.delete_sure),
+            armed = actionArmed,
+            onClick = onActionClick,
+            modifier = Modifier.fillMaxWidth(),
+            tone = actionTone,
+            filled = true,
+        )
     }
 }
 
@@ -177,12 +192,7 @@ private fun MoveTargets(targets: List<MoveTarget>, onMoveTo: (Long) -> Unit) {
     }
 }
 
-/** "Eliminar" de dos toques, en píldora: lo usan la hoja de selección y las filas deslizadas a la izquierda de la Biblioteca. */
-@Composable
-fun ConfirmDeleteButton(armed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, filled: Boolean = false) =
-    ConfirmButton(stringResource(R.string.delete), stringResource(R.string.delete_sure), armed, onClick, modifier, filled = filled)
-
-/** Peligro: borra algo (rojo). Marca: crea algo (Mint). */
+/** Peligro: borra algo (rojo). Marca: crea o descarga algo (Mint). */
 enum class ConfirmTone { Danger, Brand }
 
 /**
@@ -253,37 +263,6 @@ fun ConfirmButton(
     }
 }
 
-/**
- * 🗑 de dos toques de la fila deslizada a la izquierda en la Biblioteca. Siempre igual de tamaño y de icono:
- * el primer toque solo añade un relleno que se reduce en [DOWNLOAD_CONFIRM_MS]; el segundo, dentro de plazo, borra.
- */
-@Composable
-fun DeleteIconButton(armed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val remaining = rememberArmedCountdown(armed)
-    val fillAlpha by animateFloatAsState(if (armed) 1f else 0f, tween(200, easing = EaseInOut), label = "deleteIconFillAlpha")
-    val base = MaterialTheme.colorScheme.surfaceContainerHigh
-    val fill = MaterialTheme.colorScheme.errorContainer
-    val description = stringResource(if (armed) R.string.delete_sure else R.string.delete)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            // Se lee solo al dibujar: la cuenta atrás no recompone en cada frame.
-            .drawBehind {
-                drawRect(base)
-                drawRect(fill.copy(alpha = fillAlpha), size = Size(size.width * remaining.value, size.height))
-            }
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                contentDescription = description // el estado armado solo cambia para TalkBack
-                liveRegion = LiveRegionMode.Polite
-            },
-    ) {
-        Icon(painterResource(R.drawable.ic_delete), null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
-    }
-}
-
 /** 1 → 0 en [DOWNLOAD_CONFIRM_MS] cada vez que se arma; con las animaciones del sistema desactivadas se queda en 1. */
 @Composable
 private fun rememberArmedCountdown(armed: Boolean): Animatable<Float, AnimationVector1D> {
@@ -305,8 +284,10 @@ private fun SelectionSheetPreview() {
     LiroTheme {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             SelectionSheetContent(
-                deleteArmed = false,
-                onDeleteClick = {},
+                actionLabel = stringResource(R.string.delete),
+                actionTone = ConfirmTone.Danger,
+                actionArmed = false,
+                onActionClick = {},
                 moveTargets = listOf(MoveTarget(0, null, 0), MoveTarget(1, "Gym", 1), MoveTarget(2, "Rock", 2), MoveTarget(3, "Para el bus", 1)),
             )
         }
@@ -318,7 +299,17 @@ private fun SelectionSheetPreview() {
 private fun SelectionSheetArmedPreview() {
     LiroTheme(darkTheme = false) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            SelectionSheetContent(deleteArmed = true, onDeleteClick = {})
+            SelectionSheetContent(stringResource(R.string.delete), ConfirmTone.Danger, actionArmed = true, onActionClick = {})
+        }
+    }
+}
+
+@Preview(name = "Oscuro · Buscar")
+@Composable
+private fun SelectionSheetDownloadPreview() {
+    LiroTheme {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            SelectionSheetContent(stringResource(R.string.download), ConfirmTone.Brand, actionArmed = false, onActionClick = {})
         }
     }
 }

@@ -4,9 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
@@ -16,15 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
+import com.liro.ui.components.LocalMiniPlayerInset
 import com.liro.ui.components.highlighted
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -119,22 +111,18 @@ import com.liro.R
 import com.liro.model.Folder
 import com.liro.model.Song
 import com.liro.ui.components.DragTile
-import com.liro.ui.components.DeleteIconButton
 import com.liro.ui.components.EmptyState
 import com.liro.ui.components.FolderItem
-import com.liro.ui.components.LocalDismissOnTap
-import com.liro.ui.components.keepOnTap
+import com.liro.ui.components.RefreshIndicator
+import com.liro.ui.components.SelectedMark
 import com.liro.ui.components.SongItem
-import com.liro.ui.components.rememberAnimationsOff
+import com.liro.ui.components.SelectableRow
 import com.liro.ui.theme.LiroTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Lo que hay que deslizar una fila para marcarla, desmarcarla o abrir su "Eliminar". */
-private val SwipeThreshold = 72.dp
-
-/** Margen horizontal de la Biblioteca: tarjeta de almacenamiento, filas y 🗑 alineados. */
+/** Margen horizontal de la Biblioteca: tarjeta de almacenamiento y filas alineadas. */
 private val EdgePadding = 16.dp
 
 /** A esta distancia del borde de la lista, arrastrar desplaza la lista. */
@@ -149,11 +137,10 @@ private const val BackDwellMs = 600
  * Debajo, si hay alguna, la sección de carpetas, separada de las canciones por un divisor. Tocar una carpeta entra en
  * ella (eje compartido X: la lista nueva llega desde la derecha; al volver, desde la izquierda) y la tarjeta pasa a
  * contar solo esa carpeta.
- * Deslizar una fila (canción o carpeta) a la derecha la marca (o la desmarca); con algo marcado, un toque también marca o desmarca.
+ * Mantener pulsada una fila (canción o carpeta) la marca; con algo marcado, un toque marca o desmarca.
  * Canciones y carpetas no se marcan a la vez (se borran distinto): marcar una de un tipo desmarca las del otro, y la
  * marca de carpeta va en otro color (inverso) para que se note de qué se trata.
- * Deslizarla a la izquierda muestra sobre ella un 🗑, que borra solo esa fila.
- * Mantenerla pulsada la arrastra junto a lo marcado: una ficha con el número sigue al dedo y soltarla sobre una carpeta
+ * Si tras la pulsación larga el dedo se mueve, arrastra la fila junto a lo marcado: una ficha con el número sigue al dedo y soltarla sobre una carpeta
  * lo mueve ahí. Cerca de los bordes la lista se desplaza sola.
  * Solo las marcadas llevan la marca, sobre su portada: ninguna fila cambia de tamaño al entrar en el modo selección.
  * Lo que se hace con lo marcado está en el menú ⋮ del header.
@@ -165,11 +152,6 @@ fun LibraryScreen(
     onSongClick: (Song) -> Unit,
     onToggleSelected: (Song) -> Unit,
     onToggleFolderSelected: (Folder) -> Unit,
-    /** La clave de la fila: URL de la canción o [folderKey]. */
-    onRevealDelete: (String) -> Unit,
-    onHideDelete: () -> Unit,
-    onDeleteOneClick: (Song) -> Unit,
-    onDeleteFolderClick: (Folder) -> Unit,
     onToggleStorage: () -> Unit,
     onOpenFolder: (Folder) -> Unit,
     onStartDrag: (Song) -> Unit,
@@ -180,6 +162,8 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     /** Lo comparte con el header: la ← también es un sitio donde soltar. */
     drag: LibraryDragState = remember { LibraryDragState() },
+    /** Botón de reproducir sin abrir el detalle: la canción y si se oculta (seleccionando). */
+    quickPlay: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     if (state.songs == null) return // Room responde enseguida: sin parpadeo de vacío al abrir
     val colors = MaterialTheme.colorScheme
@@ -212,7 +196,6 @@ fun LibraryScreen(
     // Lo empieza la fila (pulsación larga); lo sigue la pantalla, que no se desecha si el auto-scroll saca la fila.
     val startDrag: (Offset) -> Unit = remember {
         { position ->
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             drag.position = position
             drag.originFolderId = currentState.currentFolderId
             drag.active = true // el destino espera al primer movimiento: la fila aún no consta como marcada
@@ -344,7 +327,11 @@ fun LibraryScreen(
                                 }
                             }
                         } else {
-                            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                state = listState,
+                                contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + LocalMiniPlayerInset.current),
+                            ) {
                                 if (folders.isNotEmpty()) {
                                     item(key = "foldersTitle") {
                                         Text(
@@ -359,42 +346,28 @@ fun LibraryScreen(
                                     }
                                 }
                                 items(folders, key = { folderKey(it) }) { folder ->
-                                    val key = folderKey(folder)
                                     val selected = folder.id in state.selectedFolderIds
-                                    val revealed = state.revealedKey == key
                                     DisposableEffect(folder.id) { onDispose { folderBounds.remove(folder.id) } }
-                                    SwipeableRow(
+                                    SelectableRow(
                                         selected = selected,
                                         selecting = state.isSelecting,
-                                        revealed = revealed,
-                                        deleteArmed = state.deleteArmedKey == key,
-                                        markColor = colors.inverseSurface,
-                                        onMarkColor = colors.inverseOnSurface,
                                         onToggle = { onToggleFolderSelected(folder) },
-                                        onReveal = { onRevealDelete(key) },
-                                        onHide = onHideDelete,
-                                        onDeleteClick = { onDeleteFolderClick(folder) },
-                                        onStartDrag = { onStartFolderDrag(folder) },
-                                        onDragStart = startDrag,
+                                        onLongPress = { position ->
+                                            onStartFolderDrag(folder)
+                                            startDrag(position)
+                                        },
                                         dimmed = { drag.active && selected },
                                         modifier = Modifier
                                             .animateItem()
                                             .onGloballyPositioned { folderBounds[folder.id] = it.boundsInRoot() }
                                             .semantics { if (state.isSelecting) this.selected = selected },
-                                    ) { deleteShown ->
+                                    ) {
                                         FolderItem(
                                             folder = folder,
                                             subtitle = folderSubtitle(state.contentOf(folder)),
-                                            onClick = {
-                                                when {
-                                                    revealed -> onHideDelete()
-                                                    state.isSelecting -> onToggleFolderSelected(folder)
-                                                    else -> onOpenFolder(folder)
-                                                }
-                                            },
+                                            onClick = { if (state.isSelecting) onToggleFolderSelected(folder) else onOpenFolder(folder) },
                                             iconOverlay = { SelectedMark(selected, colors.inverseSurface, colors.inverseOnSurface) },
                                             edgePadding = EdgePadding,
-                                            chevronVisible = !deleteShown,
                                             highlighted = drag.target == folder.id,
                                         )
                                     }
@@ -410,36 +383,25 @@ fun LibraryScreen(
                                 items(songs, key = { it.url }) { song ->
                                     val selected = song.url in state.selectedUrls
                                     // animateItem: la fila borrada (o movida) se desvanece y las de abajo suben.
-                                    val revealed = state.revealedKey == song.url
-                                    SwipeableRow(
+                                    SelectableRow(
                                         selected = selected,
                                         selecting = state.isSelecting,
-                                        revealed = revealed,
-                                        deleteArmed = state.deleteArmedKey == song.url,
-                                        markColor = colors.primaryContainer,
-                                        onMarkColor = colors.onPrimaryContainer,
                                         onToggle = { onToggleSelected(song) },
-                                        onReveal = { onRevealDelete(song.url) },
-                                        onHide = onHideDelete,
-                                        onDeleteClick = { onDeleteOneClick(song) },
-                                        onStartDrag = { onStartDrag(song) },
-                                        onDragStart = startDrag,
+                                        onLongPress = { position ->
+                                            onStartDrag(song)
+                                            startDrag(position)
+                                        },
                                         dimmed = { drag.active && selected },
                                         modifier = Modifier
                                             .animateItem()
                                             .semantics { if (state.isSelecting) this.selected = selected },
-                                    ) { _ ->
+                                    ) {
                                         SongItem(
                                             song = song,
-                                            onClick = {
-                                                when {
-                                                    revealed -> onHideDelete()
-                                                    state.isSelecting -> onToggleSelected(song)
-                                                    else -> onSongClick(song)
-                                                }
-                                            },
+                                            onClick = { if (state.isSelecting) onToggleSelected(song) else onSongClick(song) },
                                             artworkOverlay = { SelectedMark(selected, colors.primaryContainer, colors.onPrimaryContainer) },
                                             edgePadding = EdgePadding,
+                                            quickPlay = quickPlay?.let { { it(song, state.isSelecting) } },
                                         )
                                     }
                                 }
@@ -515,60 +477,6 @@ private fun DropZone(name: String, root: Boolean, highlighted: Boolean, modifier
     }
 }
 
-/**
- * Deslizar hacia abajo: un círculo con la flor de Liro baja con el dedo, girando con lo que se tira, y un arco la rodea
- * hasta completarse en el umbral. Mientras actualiza, la flor gira sola y el arco da vueltas (sin animaciones del
- * sistema, quieto y completo).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RefreshIndicator(state: PullToRefreshState, refreshing: Boolean, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val spin: () -> Float = if (refreshing && !rememberAnimationsOff()) {
-        val transition = rememberInfiniteTransition(label = "refreshSpin")
-        val value = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "refreshSpinValue")
-        value::value
-    } else {
-        { 0f }
-    }
-    val description = stringResource(R.string.refreshing)
-    Box(
-        modifier
-            .graphicsLayer {
-                val fraction = if (refreshing) 1f else state.distanceFraction
-                translationY = fraction.coerceAtMost(1.2f) * 72.dp.toPx() - size.height
-                alpha = fraction.coerceIn(0f, 1f)
-            }
-            .size(40.dp)
-            .shadow(3.dp, CircleShape)
-            .background(colors.surfaceContainerHigh, CircleShape)
-            .drawBehind {
-                val sweep = if (refreshing) 270f else 360f * state.distanceFraction.coerceIn(0f, 1f)
-                val inset = 3.dp.toPx()
-                drawArc(
-                    color = colors.tertiary,
-                    startAngle = -90f + if (refreshing) spin() else 0f,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = Size(size.width - inset * 2, size.height - inset * 2),
-                    style = Stroke(2.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
-            .semantics { if (refreshing) contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painterResource(R.drawable.ic_notification),
-            contentDescription = null,
-            tint = colors.tertiary,
-            modifier = Modifier
-                .size(20.dp)
-                .graphicsLayer { rotationZ = if (refreshing) spin() else state.distanceFraction * 180f },
-        )
-    }
-}
-
 /** "12 canciones · 2 carpetas", "3 canciones", "Vacía". */
 @Composable
 private fun folderSubtitle(content: FolderContent): String {
@@ -612,248 +520,6 @@ private fun DragBadge(count: Int, folders: Boolean) {
     }
 }
 
-/**
- * A la derecha, la fila descubre una franja: Mint con ✓ para marcar, tonal con X para desmarcar. Al soltar pasado
- * [SwipeThreshold] cambia la selección y vuelve a su sitio.
- * A la izquierda la fila no se mueve: un 🗑 entra desde la derecha sobre su extremo siguiendo el dedo. Pasado el mismo
- * umbral queda abierta y el 🗑 se asienta con un látigo (pide dos toques); deslizarla medio umbral de vuelta (o con un
- * gesto rápido), tocarla, abrir otra o Back la cierran y el 🗑 sale hacia la derecha. Tirar mucho del 🗑 a la izquierda
- * y soltar lo lanza fuera como un tirachinas. Cruzar un umbral vibra.
- * Un gesto a la vez: con el 🗑 abierto la derecha solo cierra; con canciones marcadas la izquierda no hace nada.
- * Los desplazamientos solo afectan al dibujo (lambdas): arrastrar no recompone la fila.
- * TalkBack no puede deslizar una fila: las dos acciones se ofrecen como acciones personalizadas.
- */
-@Composable
-private fun SwipeableRow(
-    selected: Boolean,
-    selecting: Boolean,
-    revealed: Boolean,
-    deleteArmed: Boolean,
-    /** Franja de marcar y su ✓: Mint para canciones, inverso para carpetas (como la marca de seleccionada). */
-    markColor: Color,
-    onMarkColor: Color,
-    onToggle: () -> Unit,
-    onReveal: () -> Unit,
-    onHide: () -> Unit,
-    onDeleteClick: () -> Unit,
-    /** Pulsación larga: la marca si no lo estaba (ViewModel). */
-    onStartDrag: () -> Unit,
-    /** Y luego empieza el arrastre en la pantalla, con el dedo en coordenadas de la raíz. */
-    onDragStart: (Offset) -> Unit,
-    /** Se está arrastrando esta fila: se atenúa (leído solo al dibujar). */
-    dimmed: () -> Boolean,
-    modifier: Modifier = Modifier,
-    /** Recibe si el 🗑 asoma sobre la fila: la carpeta funde su chevron para que no choquen. */
-    content: @Composable (deleteShown: Boolean) -> Unit,
-) {
-    val haptic = LocalHapticFeedback.current
-    val animationsOff = rememberAnimationsOff()
-    val density = LocalDensity.current
-    val threshold = with(density) { SwipeThreshold.toPx() }
-    // A la izquierda la fila no se mueve: drag solo mide cuánto se ve el 🗑 (abierta = un umbral entero).
-    val open = -threshold
-    // Abierta, tirar del 🗑 hasta aquí y soltar lo lanza fuera (tirachinas). Con la resistencia, unos 70 dp de dedo.
-    val sling = open - threshold * 0.3f
-    // Un gesto rápido a la derecha cierra aunque no llegue a medio umbral.
-    val flingVelocity = with(density) { 400.dp.toPx() }
-    val currentRevealed by rememberUpdatedState(revealed)
-    val currentSelecting by rememberUpdatedState(selecting)
-    val currentOnToggle by rememberUpdatedState(onToggle)
-    val currentOnReveal by rememberUpdatedState(onReveal)
-    val currentOnHide by rememberUpdatedState(onHide)
-    val currentOnStartDrag by rememberUpdatedState(onStartDrag)
-    val currentOnDragStart by rememberUpdatedState(onDragStart)
-    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var drag by remember { mutableFloatStateOf(if (revealed) open else 0f) }
-    var releaseVelocity by remember { mutableFloatStateOf(0f) }
-    var slingshot by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var settleJob by remember { mutableStateOf<Job?>(null) }
-    // Cancelable: un arrastre nuevo la para (si no, la animación pisaría al dedo).
-    fun settle(target: Float, velocity: Float = 0f) {
-        settleJob?.cancel()
-        if (animationsOff) {
-            drag = target
-            return
-        }
-        val spec: AnimationSpec<Float> = when {
-            // El 🗑 entra con un látigo: se pasa un poco (más cuanto más rápido el gesto) y vuelve.
-            target == open -> spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow)
-            // Tirachinas: sale disparado hacia la derecha como un resorte.
-            slingshot -> spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)
-            // Si no, sale acelerando hacia la derecha, sin rebote.
-            drag < 0f -> tween(200, easing = FastOutLinearInEasing)
-            else -> spring(stiffness = Spring.StiffnessMediumLow)
-        }
-        slingshot = false
-        settleJob = scope.launch { animate(drag, target, velocity, spec) { value, _ -> drag = value } }
-    }
-    var deleteAlpha by remember { mutableFloatStateOf(1f) }
-    val dismissOnTap = LocalDismissOnTap.current
-    // Abrirse o cerrarse (por el gesto, otra fila, Back o al borrar) mete o saca el 🗑.
-    LaunchedEffect(revealed) {
-        val velocity = releaseVelocity
-        releaseVelocity = 0f
-        val fade = !revealed && dismissOnTap?.fadeHide == true
-        if (fade) dismissOnTap?.fadeHide = false
-        if (fade && !animationsOff) {
-            // Cerrado por un toque fuera: se desvanece en su sitio en vez de salir deslizándose.
-            settleJob?.cancel()
-            settleJob = scope.launch {
-                animate(1f, 0f, animationSpec = tween(250, easing = EaseInOut)) { value, _ -> deleteAlpha = value }
-                drag = 0f
-                deleteAlpha = 1f
-            }
-        } else {
-            settle(if (revealed) open else 0f, if (revealed) velocity else 0f)
-        }
-    }
-    // Si soltar ahora haría algo: marcar, abrir, cerrar o lanzar el 🗑.
-    fun acts(d: Float) = if (currentRevealed) d >= open + threshold / 2 || d <= sling else d >= threshold || d <= -threshold
-    val rightProgress = { (drag / threshold).coerceIn(0f, 1f) }
-    val showDelete by remember { derivedStateOf { drag < 0f } }
-    val colors = MaterialTheme.colorScheme
-    val selectLabel = stringResource(if (selected) R.string.library_unselect else R.string.library_select)
-    val deleteLabel = stringResource(R.string.delete)
-    Box(
-        modifier
-            // Seleccionando, tocar una fila la marca o desmarca: no cuenta como "tocar fuera".
-            .then(if (selecting) Modifier.keepOnTap() else Modifier)
-            .semantics {
-                customActions = listOfNotNull(
-                    CustomAccessibilityAction(selectLabel) { onToggle(); true },
-                    if (selecting) null else CustomAccessibilityAction(deleteLabel) { onReveal(); true },
-                )
-            }
-            // En la fila entera, también sobre el 🗑: se puede cerrar deslizando desde él.
-            .draggable(
-                state = rememberDraggableState { delta ->
-                    val old = drag
-                    // Pasado el umbral (o con el 🗑 ya en su sitio) cuesta más: se nota que ya basta con soltar.
-                    val resisted = (!currentRevealed && old >= threshold && delta > 0) || (old <= open && delta < 0)
-                    drag = (old + if (resisted) delta * 0.3f else delta).let {
-                        when {
-                            // Un gesto a la vez: con el 🗑 abierto la derecha solo cierra; marcando, la izquierda no abre.
-                            currentRevealed -> it.coerceAtMost(0f)
-                            currentSelecting -> it.coerceAtLeast(0f)
-                            else -> it
-                        }
-                    }
-                    if (acts(old) != acts(drag)) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                },
-                orientation = Orientation.Horizontal,
-                onDragStarted = {
-                    settleJob?.cancel()
-                    deleteAlpha = 1f
-                },
-                onDragStopped = { velocity ->
-                    when {
-                        currentRevealed -> when {
-                            drag <= sling -> {
-                                slingshot = true
-                                currentOnHide()
-                            }
-                            acts(drag) || (velocity >= flingVelocity && drag > open) -> currentOnHide()
-                            else -> settle(open, velocity)
-                        }
-                        drag <= -threshold -> {
-                            releaseVelocity = velocity
-                            currentOnReveal()
-                        }
-                        else -> {
-                            if (drag >= threshold) currentOnToggle()
-                            settle(0f)
-                        }
-                    }
-                },
-            )
-            .onGloballyPositioned { coordinates = it }
-            // Dentro del draggable: la pulsación larga se decide antes de que deslizar empiece (si el dedo se mueve
-            // antes, el draggable consume el gesto y no hay pulsación larga).
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    if (settleJob?.isActive == true || drag != 0f) return@awaitEachGesture // a medio deslizar
-                    currentOnStartDrag()
-                    coordinates?.let { currentOnDragStart(it.localToRoot(longPress.position)) }
-                }
-            }
-            .graphicsLayer { alpha = if (dimmed()) 0.45f else 1f },
-    ) {
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = rightProgress() }
-                .background(if (selected) colors.surfaceContainerHigh else markColor),
-        ) {
-            Icon(
-                painter = painterResource(if (selected) R.drawable.ic_close else R.drawable.ic_check),
-                contentDescription = null,
-                tint = if (selected) colors.onSurfaceVariant else onMarkColor,
-                modifier = Modifier
-                    .padding(start = 24.dp)
-                    .graphicsLayer {
-                        val scale = 0.6f + 0.4f * rightProgress()
-                        scaleX = scale
-                        scaleY = scale
-                    },
-            )
-        }
-        Box(
-            Modifier
-                .offset { IntOffset(drag.coerceAtLeast(0f).roundToInt(), 0) }
-                .background(colors.background), // tapa la franja de detrás donde la fila sigue encima
-        ) { content(showDelete) }
-        // Encima de la fila, en su extremo derecho; entra desde fuera de la pantalla siguiendo el dedo.
-        // Solo existe mientras se ve algo: oculto no le quitaría los toques al final de la fila.
-        if (showDelete) Box(
-            contentAlignment = Alignment.CenterEnd,
-            modifier = Modifier
-                .matchParentSize()
-                .padding(end = EdgePadding) // alineado con el borde de la tarjeta de almacenamiento
-                // A medio deslizar TalkBack no debe encontrarlo: solo abierta.
-                .then(if (revealed) Modifier else Modifier.clearAndSetSemantics {}),
-        ) {
-            DeleteIconButton(
-                armed = deleteArmed,
-                onClick = onDeleteClick,
-                // drag 0 → justo fuera por la derecha; drag open → en su sitio; más allá se pasa a la izquierda (el látigo).
-                modifier = Modifier
-                    .keepOnTap() // tocarlo no es "tocar fuera"
-                    .graphicsLayer {
-                        translationX = (1f + drag / threshold) * (size.width + EdgePadding.toPx())
-                        alpha = deleteAlpha
-                    },
-            )
-        }
-    }
-}
-/**
- * Marca de seleccionada sobre la portada o el cuadro de la carpeta. No recibe toques.
- * Canción: Mint con ✓ Charcoal (11.6:1 en los dos temas). Carpeta: inverso (blanco con ✓ Charcoal en oscuro,
- * Charcoal con ✓ blanco en claro), para que se distinga de un vistazo qué tipo de selección es.
- */
-@Composable
-private fun BoxScope.SelectedMark(visible: Boolean, color: Color, onColor: Color) {
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.matchParentSize(),
-        enter = fadeIn(tween(200, easing = EaseInOut)) + scaleIn(tween(200, easing = EaseInOut), initialScale = 0.8f),
-        exit = fadeOut(tween(250, easing = EaseInOut)), // solo opacidad, también al limpiar la selección tocando fuera
-    ) {
-        Box(Modifier.fillMaxSize().background(color.copy(alpha = 0.88f)), contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(R.drawable.ic_check),
-                contentDescription = null, // el estado lo anuncia la fila (selected)
-                tint = onColor,
-                modifier = Modifier.size(28.dp),
-            )
-        }
-    }
-}
-
 @Preview(name = "Oscuro · seleccionando", showSystemUi = true)
 @Composable
 private fun LibraryScreenPreview() {
@@ -866,11 +532,10 @@ private fun LibraryScreenPreview() {
                     songs = songs,
                     folders = folders,
                     selectedFolderIds = setOf(2),
-                    revealedKey = "url3",
                     storage = PREVIEW_STORAGE,
                     storageExpanded = false,
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             )
         }
     }
@@ -881,7 +546,7 @@ private fun LibraryScreenPreview() {
 private fun LibraryScreenEmptyPreview() {
     LiroTheme(darkTheme = false) {
         Surface(color = MaterialTheme.colorScheme.background) {
-            LibraryScreen(LibraryUiState(songs = emptyList(), storage = PREVIEW_STORAGE.copy(songsBytes = 0)), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+            LibraryScreen(LibraryUiState(songs = emptyList(), storage = PREVIEW_STORAGE.copy(songsBytes = 0)), {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
         }
     }
 }

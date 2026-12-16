@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -75,8 +75,14 @@ fun StorageCard(
         label = "storageChevron",
     )
 
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(16.dp), modifier = modifier) {
-        // El botón de 48 dp marca el alto de la fila; el margen derecho deja su icono a 16 dp del borde.
+    // Toda la tarjeta pliega y despliega; el chevron solo lo indica.
+    Surface(
+        onClick = onToggle,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier,
+    ) {
+        // El chevron de 48 dp marca el alto de la fila; el margen derecho deja su icono a 16 dp del borde.
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
@@ -98,7 +104,7 @@ fun StorageCard(
                         StorageStats(storage)
                     }
                 }
-                IconButton(onClick = onToggle) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     Icon(
                         painterResource(R.drawable.ic_expand_more),
                         contentDescription = stringResource(if (expanded) R.string.storage_collapse else R.string.storage_expand),

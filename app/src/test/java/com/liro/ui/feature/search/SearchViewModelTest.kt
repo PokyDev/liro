@@ -1,13 +1,14 @@
 package com.liro.ui.feature.search
 
 import com.liro.data.remote.youtube.YoutubeDataSource
-import com.liro.data.local.db.dao.ChartDao
 import com.liro.data.local.db.dao.PlayDao
-import com.liro.data.repository.ChartRepository
 import com.liro.data.repository.ListeningRepository
+import com.liro.data.repository.SettingsRepository
 import com.liro.data.repository.SongRepository
-import com.liro.model.Chart
-import com.liro.model.ChartArtist
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import com.liro.model.Artist
+import com.liro.model.ListeningFavorites
 import com.liro.model.Song
 import com.liro.model.SongDetails
 import com.liro.model.SongPage
@@ -55,25 +56,33 @@ class SearchViewModelTest {
     private inner class FakeListening : ListeningRepository(unused<PlayDao>()) {
         val flow = MutableStateFlow(emptyList<Song>())
         override val recent: Flow<List<Song>> get() = flow
+        val favoritesFlow = MutableStateFlow(ListeningFavorites())
+        override val favorites: Flow<ListeningFavorites> get() = favoritesFlow
     }
 
-    /** Ranking guardado en [flow]; [refresh] hace lo que diga [onRefresh]. */
-    private inner class FakeCharts : ChartRepository(unused<ChartDao>(), YoutubeDataSource(OkHttpClient())) {
-        val flow = MutableStateFlow(Chart())
-        var onRefresh: suspend () -> Unit = {}
-        override val chart: Flow<Chart> get() = flow
-        override suspend fun refresh() = onRefresh()
+    /** Búsquedas recientes en memoria, con la misma regla que el repositorio real (primera, sin repetir). */
+    private class FakeSettings : SettingsRepository(NoDataStore) {
+        val recent = MutableStateFlow(emptyList<String>())
+        override val recentSearches: Flow<List<String>> get() = recent
+        override suspend fun addRecentSearch(query: String) {
+            recent.value = listOf(query) + recent.value.filter { !it.equals(query, ignoreCase = true) }
+        }
+    }
+
+    private object NoDataStore : DataStore<Preferences> {
+        override val data: Flow<Preferences> get() = error("no se usa")
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = error("no se usa")
     }
 
     private val listening = FakeListening()
-    private val charts = FakeCharts()
+    private val settings = FakeSettings()
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
     @Test
     fun `busca una sola vez cuando se deja de escribir`() = runTest(dispatcher) {
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         vm.onQueryChange("so")
         advanceTimeBy(200)
         vm.onQueryChange("soda")
@@ -87,7 +96,7 @@ class SearchViewModelTest {
 
     @Test
     fun `query corta o vacía no busca y queda en Idle`() = runTest(dispatcher) {
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         vm.onQueryChange(" a ")
         advanceUntilIdle()
         assertEquals(emptyList<String>(), repository.queries)
@@ -96,7 +105,7 @@ class SearchViewModelTest {
 
     @Test
     fun `sin resultados da Empty y un fallo da Error que se puede reintentar`() = runTest(dispatcher) {
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         repository.results = { emptyList() }
         vm.onQueryChange("zzzz")
         advanceUntilIdle()
@@ -116,7 +125,7 @@ class SearchViewModelTest {
 
     @Test
     fun `la X deja todo como al entrar y salir de la pestaña solo recoge el campo`() = runTest(dispatcher) {
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         vm.onOpenSearch()
         vm.onQueryChange("soda")
         advanceUntilIdle()
@@ -128,7 +137,7 @@ class SearchViewModelTest {
         vm.onOpenSearch()
         vm.onCloseSearch()
         advanceUntilIdle()
-        assertEquals(SearchUiState(home = SearchHome(emptyList(), Chart())), vm.uiState.value)
+        assertEquals(SearchUiState(home = SearchHome(emptyList(), ListeningFavorites())), vm.uiState.value)
     }
 
     @Test
@@ -140,7 +149,7 @@ class SearchViewModelTest {
             pagesRequested++
             SongPage(songs.drop(20), next = null)
         }
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         vm.onQueryChange("soda")
         advanceUntilIdle()
         assertEquals(SearchResults.Success(songs.take(10), canLoadMore = true), vm.uiState.value.results)
@@ -160,41 +169,93 @@ class SearchViewModelTest {
     fun `si falla la página siguiente la lista queda igual y se puede reintentar`() = runTest(dispatcher) {
         val songs = List(10) { Song("u$it", "Canción $it", "Artista", 200) }
         repository.results = { songs }
-        repository.nextPage = { error("sin red") }
-        val vm = SearchViewModel(repository, listening, charts)
+        var online = false
+        repository.nextPage = { if (online) SongPage(listOf(Song("x", "X", "Artista", 200)), next = null) else error("sin red") }
+        val vm = SearchViewModel(repository, listening, settings)
         vm.onQueryChange("soda")
         advanceUntilIdle()
 
         vm.onLoadMore()
         advanceUntilIdle()
-        assertEquals(SearchResults.Success(songs, canLoadMore = true), vm.uiState.value.results)
+        assertEquals(SearchResults.Success(songs, canLoadMore = true, loadMoreFailed = true), vm.uiState.value.results)
+
+        online = true
+        vm.onLoadMore()
+        advanceUntilIdle()
+        assertEquals(SearchResults.Success(songs + Song("x", "X", "Artista", 200)), vm.uiState.value.results)
     }
 
     @Test
-    fun `lo reciente y el ranking llegan al estado y se conservan al cerrar la búsqueda`() = runTest(dispatcher) {
-        val chart = Chart(listOf(Song("t", "Hit", "Artista", -1)), listOf(ChartArtist("Artista", null, 10)))
+    fun `lo reciente y lo favorito llegan al estado y se conservan al cerrar la búsqueda`() = runTest(dispatcher) {
+        val favorites = ListeningFavorites(listOf(Song("t", "Hit", "Artista", -1) to 3), listOf(Artist("Artista", null, 3)))
         val recent = listOf(Song("r", "Soda", "Soda Stereo", 1))
-        val vm = SearchViewModel(repository, listening, charts)
+        val vm = SearchViewModel(repository, listening, settings)
         listening.flow.value = recent
-        charts.flow.value = chart
+        listening.favoritesFlow.value = favorites
         advanceUntilIdle()
-        assertEquals(SearchHome(recent, chart, isChartLoading = false), vm.uiState.value.home)
+        assertEquals(SearchHome(recent, favorites), vm.uiState.value.home)
 
         vm.onOpenSearch()
         vm.onCloseSearch()
-        assertEquals(SearchHome(recent, chart, isChartLoading = false), vm.uiState.value.home)
+        assertEquals(SearchHome(recent, favorites), vm.uiState.value.home)
     }
 
     @Test
-    fun `sin red el ranking guardado sigue y deja de cargar`() = runTest(dispatcher) {
-        val saved = Chart(listOf(Song("t", "Hit", "Artista", -1)))
-        charts.flow.value = saved
-        var refreshed = false
-        charts.onRefresh = { refreshed = true; error("sin red") }
-        val vm = SearchViewModel(repository, listening, charts)
+    fun `marcar sobrevive a otra busqueda y salir de la pestana o cerrar lo suelta`() = runTest(dispatcher) {
+        val vm = SearchViewModel(repository, listening, settings)
+        val a = Song("a", "A", "Artista", 200)
+        val b = Song("b", "B", "Artista", 200)
+        vm.onToggleSelected(a)
+        vm.onToggleSelected(b)
+        vm.onToggleSelected(a)
+        assertEquals(listOf(b), vm.uiState.value.selected.values.toList())
+        vm.onQueryChange("otra")
         advanceUntilIdle()
-        assertEquals(true, refreshed)
-        assertEquals(saved, vm.uiState.value.home.chart)
-        assertEquals(false, vm.uiState.value.home.isChartLoading)
+        assertEquals(true, vm.uiState.value.isSelecting)
+        vm.onLeaveTab()
+        assertEquals(false, vm.uiState.value.isSelecting)
+        vm.onToggleSelected(a)
+        vm.onCloseSearch()
+        assertEquals(false, vm.uiState.value.isSelecting)
+    }
+
+    @Test
+    fun `las recientes que coinciden se sugieren mientras se escribe y se van al lanzarse la busqueda`() = runTest(dispatcher) {
+        settings.recent.value = listOf("Soda Stereo", "Shakira", "sodas", "soda", "Sodastereo", "Bad Bunny", "a soda b", "soda x")
+        val vm = SearchViewModel(repository, listening, settings)
+        vm.onOpenSearch()
+        vm.onQueryChange("sod")
+        runCurrent()
+        // Contienen lo escrito, la más nueva primero y como mucho 5.
+        assertEquals(listOf("Soda Stereo", "sodas", "soda", "Sodastereo", "a soda b"), vm.uiState.value.suggestions)
+
+        vm.onQueryChange("soda")
+        runCurrent()
+        // La idéntica no se sugiere.
+        assertEquals(listOf("Soda Stereo", "sodas", "Sodastereo", "a soda b", "soda x"), vm.uiState.value.suggestions)
+
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), vm.uiState.value.suggestions)
+
+        // Sigue escribiendo: vuelven las que coinciden, sin distinguir mayúsculas.
+        vm.onQueryChange("sodaS")
+        assertEquals(listOf("Sodastereo"), vm.uiState.value.suggestions)
+
+        vm.onLeaveTab()
+        vm.onQueryChange("so")
+        assertEquals(emptyList<String>(), vm.uiState.value.suggestions)
+    }
+
+    @Test
+    fun `guardar la busqueda la pone primera sin repetirla y no guarda textos cortos`() = runTest(dispatcher) {
+        settings.recent.value = listOf("Shakira", "Soda Stereo")
+        val vm = SearchViewModel(repository, listening, settings)
+        vm.onQueryChange("  soda stereo ")
+        vm.onSaveSearch()
+        vm.onQueryChange("a")
+        vm.onSaveSearch()
+        advanceUntilIdle()
+        assertEquals(listOf("soda stereo", "Shakira"), settings.recent.value)
+        assertEquals(listOf("soda stereo", "Shakira"), vm.uiState.value.recentSearches)
     }
 }

@@ -4,7 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import com.liro.data.local.prefs.SettingsKeys
-import com.liro.model.MiniPlayerDock
+import com.liro.model.HomeSection
 import com.liro.model.MiniPlayerLayout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -24,18 +24,11 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
 
     open val miniPlayerLayout: Flow<MiniPlayerLayout>
         get() = dataStore.data.map {
-            val default = MiniPlayerLayout()
-            MiniPlayerLayout(
-                compact = it[SettingsKeys.MINI_PLAYER_COMPACT] ?: default.compact,
-                dock = MiniPlayerDock.entries.firstOrNull { d -> d.name == it[SettingsKeys.MINI_PLAYER_DOCK] } ?: default.dock,
-            )
+            MiniPlayerLayout(compact = it[SettingsKeys.MINI_PLAYER_COMPACT] ?: MiniPlayerLayout().compact)
         }
 
     open suspend fun setMiniPlayerLayout(layout: MiniPlayerLayout) {
-        dataStore.edit {
-            it[SettingsKeys.MINI_PLAYER_COMPACT] = layout.compact
-            it[SettingsKeys.MINI_PLAYER_DOCK] = layout.dock.name
-        }
+        dataStore.edit { it[SettingsKeys.MINI_PLAYER_COMPACT] = layout.compact }
     }
 
     open val darkTheme: Flow<Boolean>
@@ -51,5 +44,38 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
 
     open suspend fun setAlwaysAutoNext(enabled: Boolean) {
         dataStore.edit { it[SettingsKeys.ALWAYS_AUTO_NEXT] = enabled }
+    }
+
+    /** Búsquedas con las que se tocó un resultado (o se pulsó Buscar), la más nueva primero. */
+    open val recentSearches: Flow<List<String>>
+        get() = dataStore.data.map { prefs ->
+            prefs[SettingsKeys.RECENT_SEARCHES]?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        }
+
+    /** La pone primera (sin repetirla, sin distinguir mayúsculas) y guarda como máximo [MAX_RECENT_SEARCHES]. */
+    open suspend fun addRecentSearch(query: String) {
+        val q = query.trim().replace('\n', ' ')
+        if (q.isEmpty()) return
+        dataStore.edit { prefs ->
+            val old = prefs[SettingsKeys.RECENT_SEARCHES]?.split('\n').orEmpty()
+            prefs[SettingsKeys.RECENT_SEARCHES] = (listOf(q) + old.filter { it.isNotBlank() && !it.equals(q, ignoreCase = true) })
+                .take(MAX_RECENT_SEARCHES)
+                .joinToString("\n")
+        }
+    }
+
+    /** Cuántas canciones se pusieron desde cada sección de Inicio. */
+    open val homeSectionPlays: Flow<Map<HomeSection, Int>>
+        get() = dataStore.data.map { prefs ->
+            HomeSection.entries.associateWith { prefs[SettingsKeys.homeSectionPlays(it.name)] ?: 0 }
+        }
+
+    open suspend fun addHomeSectionPlay(section: HomeSection) {
+        val key = SettingsKeys.homeSectionPlays(section.name)
+        dataStore.edit { it[key] = (it[key] ?: 0) + 1 }
+    }
+
+    private companion object {
+        const val MAX_RECENT_SEARCHES = 20
     }
 }

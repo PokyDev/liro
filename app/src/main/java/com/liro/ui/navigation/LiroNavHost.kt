@@ -5,7 +5,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -13,6 +12,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,9 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.text.AnnotatedString
@@ -48,7 +53,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import kotlin.math.sign
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -63,11 +70,13 @@ import com.liro.ui.components.DismissOnTapState
 import com.liro.ui.components.LiroHeader
 import com.liro.ui.components.LocalDismissOnTap
 import com.liro.ui.components.dismissOnTap
-import com.liro.ui.components.FloatingMiniPlayer
-import com.liro.ui.components.MiniPlayerSpace
+import com.liro.ui.components.LocalMiniPlayerInset
+import com.liro.ui.components.LocalNowPlaying
+import com.liro.ui.components.NowPlaying
 import com.liro.ui.components.MiniPlayer
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import com.liro.ui.components.QuickPlayButton
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.ui.layout.onSizeChanged
 import com.liro.ui.components.SpotlightNavigationBar
 import com.liro.ui.components.SuccessSheet
@@ -75,12 +84,14 @@ import com.liro.ui.components.highlighted
 import com.liro.ui.components.SuccessKind
 import com.liro.ui.components.CreateFolderButton
 import com.liro.ui.feature.home.HomeScreen
-import com.liro.ui.components.DownloadControls
+import com.liro.ui.feature.home.HomeViewModel
+import com.liro.ui.components.ConfirmTone
 import com.liro.ui.feature.library.LibraryDragState
 import com.liro.ui.feature.library.LibraryNotice
 import com.liro.ui.feature.library.LibraryScreen
 import com.liro.ui.feature.library.LibraryViewModel
 import com.liro.ui.feature.player.DetailsState
+import com.liro.ui.feature.player.MixSheetState
 import com.liro.ui.feature.player.PlayerRoute
 import com.liro.ui.feature.player.PlayerUiState
 import com.liro.ui.feature.player.PlayerViewModel
@@ -88,6 +99,7 @@ import com.liro.ui.feature.search.SearchResults
 import com.liro.ui.feature.search.SearchScreen
 import com.liro.ui.feature.search.SearchViewModel
 import com.liro.ui.feature.settings.SettingsRoute
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -100,7 +112,7 @@ enum class Tab(@DrawableRes val icon: Int, @StringRes val label: Int) {
 
 /**
  * Estructura de la app: header, pestañas (siempre compuestas, se cambian con un desplazamiento corto y fundido) y barra Spotlight.
- * Ajustes y el detalle de una canción se abren encima deslizándose desde la derecha.
+ * Ajustes se abre encima deslizándose desde la derecha; el detalle de una canción, como una hoja que sube desde abajo.
  * La búsqueda vive aquí (y no dentro de su pestaña) porque su campo ocupa el header, que es común a todas.
  */
 @Composable
@@ -123,35 +135,25 @@ fun LiroNavHost(
     val playerState = playerViewModel.uiState.collectAsStateWithLifecycle()
     val playingSong by remember { derivedStateOf { playerState.value.song } }
     val hasSong by remember { derivedStateOf { playerState.value.song != null } }
+    // Para resaltar la que suena en todas las listas: cambia solo con la canción o con play/pausa.
+    val nowPlaying = remember {
+        derivedStateOf { playerState.value.let { NowPlaying(it.song?.url, it.isPlaying || it.isLoading) } }
+    }
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val libraryState = libraryViewModel.uiState.collectAsStateWithLifecycle()
     val library by libraryState
     // Aquí y no en la Biblioteca: la ← del header también es un sitio donde soltar lo que se arrastra.
     val libraryDrag = remember { LibraryDragState() }
+    val homeViewModel: HomeViewModel = hiltViewModel()
+    val home by homeViewModel.uiState.collectAsStateWithLifecycle()
     val onSearchTab = selectedTab == Tab.SEARCH.ordinal
+    val onHomeTab = selectedTab == Tab.HOME.ordinal
+    val onLibraryTab = selectedTab == Tab.LIBRARY.ordinal
+    // Inicio y Buscar marcan para descargar; la Biblioteca, para mover o eliminar.
+    val downloadSelecting = (onHomeTab && home.isSelecting) || (onSearchTab && search.isSelecting)
 
     val scope = rememberCoroutineScope()
 
-    // La cola del reproductor (Anterior/Siguiente/avance automático, también desde la notificación) es la lista de
-    // donde se tocó la canción: la búsqueda o la Biblioteca. Si la canción ya no está en ella, queda sola.
-    var queueSource by rememberSaveable { mutableStateOf(Tab.SEARCH) }
-    // En la Biblioteca, la carpeta de donde se tocó: navegar a otra no cambia la cola.
-    var queueFolderId by rememberSaveable { mutableLongStateOf(Folder.ROOT) }
-    val results = (search.results as? SearchResults.Success)
-    val searchSongs = results?.songs.orEmpty()
-    // Las secciones de Buscar (recientes, top) dan una cola fija: "Escuchadas últimamente" se reordena mientras suena.
-    var pinnedQueue by remember { mutableStateOf<List<Song>?>(null) }
-    // Recordada: el progreso de una descarga recompone esto 4 veces por segundo y filtrar la Biblioteca no hace falta.
-    val libraryQueue = remember(library.songs, library.locations, queueFolderId) { library.songsIn(queueFolderId) }
-    val queue = pinnedQueue ?: if (queueSource == Tab.LIBRARY) libraryQueue else searchSongs
-    // La canción se lee dentro de los efectos (snapshotFlow), no al componer: si no, cada cambio de canción recompondría
-    // toda la pantalla, pestañas ocultas incluidas, justo en el primer frame de la transición del detalle.
-    LaunchedEffect(queue) { snapshotFlow { playingSong?.url }.collect { playerViewModel.syncQueue(queue) } }
-    // Sonando la última de la búsqueda, se cargan más resultados para que Siguiente tenga a dónde ir.
-    LaunchedEffect(queueSource, searchSongs, results?.canLoadMore) {
-        snapshotFlow { queueSource == Tab.SEARCH && playingSong != null && searchSongs.lastOrNull()?.url == playingSong?.url }
-            .collect { isLastInSearch -> if (isLastInSearch && results?.canLoadMore == true) searchViewModel.onLoadMore() }
-    }
     // Tocar la notificación abre el detalle.
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest) {
@@ -164,17 +166,37 @@ fun LiroNavHost(
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     // El audio se resuelve desde el toque; el detalle entra cuando el teclado ya bajó, para no animar dos cosas a la vez.
-    // [list]: la sección de donde se tocó, si no es la lista viva de resultados o de la Biblioteca.
-    val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
-        queueSource = source
-        pinnedQueue = list
-        if (source == Tab.LIBRARY) queueFolderId = library.currentFolderId
-        playerViewModel.load(
-            song,
-            list ?: if (source == Tab.LIBRARY) library.songsIn(library.currentFolderId) else searchSongs,
-        )
+    // La cola es el mix de la canción tocada; desde la Biblioteca empieza por su carpeta.
+    // [list]: la sección de Buscar de donde se tocó (recientes, top), o la de Inicio desde la canción tocada (suena en
+    // su orden); null si es un resultado o la Biblioteca.
+    val playSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
+        // Tocar un resultado (no una sección) guarda la búsqueda entre las recientes.
+        if (source == Tab.SEARCH && list == null) searchViewModel.onSaveSearch()
+        when (source) {
+            Tab.LIBRARY -> playerViewModel.load(song, library.songsIn(library.currentFolderId))
+            Tab.HOME -> playerViewModel.load(song, list.orEmpty(), keepOrder = true)
+            Tab.SEARCH -> playerViewModel.load(song)
+        }
+        // El mini-player vive sobre la barra, que el teclado tapa.
         keyboard?.hide()
         focusManager.clearFocus()
+    }
+    // El botón de la fila: suena sin abrir el detalle (solo aparece el mini-player); en la que suena, pausa/reanuda.
+    // Lee la canción por fila: cambiar de canción o pausar recompone solo los botones, no las listas.
+    val quickPlay: @Composable (Song, Tab, List<Song>?, Boolean) -> Unit = { song, source, list, hidden ->
+        val playing by remember(song.url) {
+            derivedStateOf { playerState.value.let { it.song?.url == song.url && (it.isPlaying || it.isLoading) } }
+        }
+        QuickPlayButton(
+            playing = playing,
+            hidden = hidden,
+            onClick = {
+                if (playerState.value.song?.url == song.url) playerViewModel.onPlayPause() else playSong(song, source, list)
+            },
+        )
+    }
+    val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
+        playSong(song, source, list)
         scope.launch {
             withTimeoutOrNull(KEYBOARD_HIDE_TIMEOUT_MS) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
             // Y con la canción ya puesta: el detalle (siempre compuesto) la pinta oculto y luego solo se desliza.
@@ -183,9 +205,10 @@ fun LiroNavHost(
         }
     }
 
-    // Al salir de Buscar se cierra su campo (lo buscado se conserva); al salir de Biblioteca, su selección.
+    // Al salir de Buscar se cierra su campo (lo buscado se conserva); al salir de Inicio o Biblioteca, su selección.
     LaunchedEffect(selectedTab) {
         if (!onSearchTab) searchViewModel.onLeaveTab()
+        if (!onHomeTab) homeViewModel.onClearSelection()
         if (selectedTab != Tab.LIBRARY.ordinal) libraryViewModel.onClearSelection()
     }
     // Convención de Material: Back desde otra pestaña vuelve a Inicio; desde Inicio sale de la app.
@@ -196,7 +219,10 @@ fun LiroNavHost(
         libraryViewModel.onFolderBack()
     }
     BackHandler(enabled = onSearchTab && search.isSearchOpen) { searchViewModel.onCloseSearch() }
-    BackHandler(enabled = (library.isSelecting || library.revealedKey != null) && !showSettings) { libraryViewModel.onClearSelection() }
+    // Antes que cerrar el campo: Back primero suelta lo marcado.
+    BackHandler(enabled = onSearchTab && search.isSelecting && !showSettings) { searchViewModel.onClearSelection() }
+    BackHandler(enabled = onHomeTab && home.isSelecting && !showSettings) { homeViewModel.onClearSelection() }
+    BackHandler(enabled = library.isSelecting && !showSettings) { libraryViewModel.onClearSelection() }
     BackHandler(enabled = showSettings) { showSettings = false }
     // Back en el detalle lo minimiza: la música sigue en el mini-player.
     BackHandler(enabled = showPlayer) { showPlayer = false }
@@ -204,27 +230,62 @@ fun LiroNavHost(
     val dismissOnTap = remember { DismissOnTapState() }
     // Derivado: leer playerState aquí recompondría todo el NavHost con cada frame de las ondas.
     val miniPlayerLayout by remember { derivedStateOf { playerState.value.miniPlayer } }
-    val miniPlayerSpace = remember { MiniPlayerSpace() }
-    var headerHeight by remember { mutableIntStateOf(0) }
+    // 0 = mini-player, 1 = detalle a pantalla completa. El detalle crece desde el mini-player y se encoge
+    // hacia él (miniBounds); los dos se funden al principio del recorrido.
+    val playerShown = remember { Animatable(0f) }
+    var miniBounds by remember { mutableStateOf(Rect.Zero) }
     var navBarHeight by remember { mutableIntStateOf(0) }
+    // Lo que el mini-player tapa del final de las listas; sin canción, nada.
+    val miniPlayerInset by remember { derivedStateOf { if (hasSong) with(density) { miniBounds.height.toDp() } else 0.dp } }
+    // El detalle queda compuesto mientras haya canción, oculto y sin colocar: al abrirlo solo se transforma (componerlo
+    // en ese momento costaba ~110 ms en el primer frame). Arrastrarlo hacia abajo desde cualquier punto lo encoge;
+    // deslizar el mini-player hacia arriba lo hace crecer.
+    val sheetSpring = spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)
+    var sheetHeight by remember { mutableIntStateOf(1) }
+    val sheetDrag = rememberDraggableState { delta ->
+        // Sin despachar: cada paso se aplica ya, en orden; uno en cola llegaría tras soltar y cancelaría el asentado.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            playerShown.snapTo((playerShown.value - delta / sheetHeight).coerceIn(0f, 1f))
+        }
+    }
+    val dismissVelocity = with(density) { SHEET_DISMISS_VELOCITY.toPx() }
+    // Dentro del detalle: reproductor, portada o lista del mix. Subir desde el reproductor recorre las anclas; bajar las
+    // deshace y, ya en el reproductor, lo minimiza como antes.
+    val mixSheet = remember { MixSheetState(scope, dismissVelocity) }
+    mixSheet.stepPx = sheetHeight / 2f
+    // Después del de showPlayer, para ganarle: Back baja un ancla (lista → portada → reproductor) antes de minimizar.
+    BackHandler(enabled = showPlayer && mixSheet.target > 0) { mixSheet.animateTo(mixSheet.target - 1) }
+    val detailDrag = rememberDraggableState { delta ->
+        // Un gesto que empezó en la hoja sigue siendo de la hoja hasta soltarlo (no minimiza a medio camino).
+        if (mixSheet.dragging || mixSheet.value > 0f || (delta < 0f && playerShown.value >= 1f)) {
+            mixSheet.drag(delta)
+        } else {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                playerShown.snapTo((playerShown.value - delta / sheetHeight).coerceIn(0f, 1f))
+            }
+        }
+    }
+    // Fuera del Box: llega a las pestañas y también a la lista del mix del detalle.
+    CompositionLocalProvider(LocalNowPlaying provides nowPlaying) {
     Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalDismissOnTap provides dismissOnTap) {
+        CompositionLocalProvider(LocalDismissOnTap provides dismissOnTap, LocalMiniPlayerInset provides miniPlayerInset) {
         Scaffold(
-            // Con canciones marcadas o un 🗑 abierto, tocar fuera solo los cierra (como Back).
+            // Con algo marcado, tocar fuera solo suelta la selección (como Back).
             modifier = Modifier.dismissOnTap(
                 state = dismissOnTap,
-                enabled = selectedTab == Tab.LIBRARY.ordinal && (library.isSelecting || library.revealedKey != null) &&
-                    !showSettings && !showPlayer,
+                enabled = ((onLibraryTab && library.isSelecting) || downloadSelecting) && !showSettings && !showPlayer,
             ) {
-                dismissOnTap.fadeHide = library.revealedKey != null
-                libraryViewModel.onClearSelection()
+                when {
+                    onSearchTab -> searchViewModel.onClearSelection()
+                    onHomeTab -> homeViewModel.onClearSelection()
+                    else -> libraryViewModel.onClearSelection()
+                }
             },
             contentWindowInsets = WindowInsets.safeDrawing,
             // Con fondo: el contenido que la tarjeta empuja hacia arriba pasa por detrás del header.
             topBar = {
                 Column(Modifier.background(MaterialTheme.colorScheme.background)) {
                     LiroHeader(
-                        modifier = Modifier.onSizeChanged { headerHeight = it.height },
                         darkTheme = darkTheme,
                         onSettingsClick = { showSettings = true },
                         onToggleTheme = onToggleTheme,
@@ -234,10 +295,26 @@ fun LiroNavHost(
                         onOpenSearch = searchViewModel::onOpenSearch,
                         onQueryChange = searchViewModel::onQueryChange,
                         onCloseSearch = searchViewModel::onCloseSearch,
-                        showSelectionMenu = selectedTab == Tab.LIBRARY.ordinal && library.isSelecting,
-                        deleteArmed = library.deleteArmed,
-                        onDeleteSelected = libraryViewModel::onDeleteSelectedClick,
-                        moveTargets = library.moveTargets,
+                        onSearchSubmit = searchViewModel::onSaveSearch,
+                        suggestions = search.suggestions,
+                        onSuggestionClick = searchViewModel::onQueryChange,
+                        // Biblioteca: lo marcado se mueve o se elimina. Inicio y Buscar: se descarga.
+                        showSelectionMenu = (onLibraryTab && library.isSelecting) || downloadSelecting,
+                        selectionAction = stringResource(if (onLibraryTab) R.string.delete else R.string.download),
+                        selectionTone = if (onLibraryTab) ConfirmTone.Danger else ConfirmTone.Brand,
+                        selectionArmed = if (onLibraryTab) library.deleteArmed else library.downloadSelectedArmed,
+                        onSelectionAction = {
+                            when {
+                                onSearchTab -> if (libraryViewModel.onDownloadSelectedClick(search.selected.values)) {
+                                    searchViewModel.onClearSelection()
+                                }
+                                onHomeTab -> if (libraryViewModel.onDownloadSelectedClick(home.selected.values)) {
+                                    homeViewModel.onClearSelection()
+                                }
+                                else -> libraryViewModel.onDeleteSelectedClick()
+                            }
+                        },
+                        moveTargets = if (onLibraryTab) library.moveTargets else emptyList(),
                         onMoveTo = libraryViewModel::onMoveSelected,
                         folderTitle = library.currentFolder?.name?.takeIf { selectedTab == Tab.LIBRARY.ordinal },
                         onFolderBack = libraryViewModel::onFolderBack,
@@ -258,60 +335,53 @@ fun LiroNavHost(
                     )
                 }
             },
-            // El mini-player flota sobre el contenido (FloatingMiniPlayer); esté arriba o abajo, la barra reserva su hueco con un
-            // espacio transparente para que el innerPadding no deje el final de las listas debajo de él.
+            // El mini-player se superpone al contenido sin quitarle sitio: las listas suman LocalMiniPlayerInset a su final.
             bottomBar = {
-                Column {
-                    Spacer(Modifier.height(with(LocalDensity.current) { miniPlayerSpace.reserved.toDp() }))
-                    SpotlightNavigationBar(
-                        modifier = Modifier.onSizeChanged { navBarHeight = it.height },
-                        icons = Tab.entries.map { it.icon },
-                        labels = Tab.entries.map { stringResource(it.label) },
-                        selectedIndex = selectedTab,
-                        onSelect = { selectedTab = it },
-                    )
-                }
+                SpotlightNavigationBar(
+                    modifier = Modifier.onSizeChanged { navBarHeight = it.height },
+                    icons = Tab.entries.map { it.icon },
+                    labels = Tab.entries.map { stringResource(it.label) },
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
             },
         ) { innerPadding ->
             SharedAxisTabs(
                 selected = selectedTab,
+                onSelect = { selectedTab = it },
+                // Ajustes y el detalle se dibujan encima: lo que los atraviese no cambia de pestaña.
+                swipeEnabled = !showSettings && !showPlayer,
                 // Lo ya reservado por la barra no se vuelve a sumar cuando una pantalla pide imePadding.
-                // Anclado arriba, el contenido baja ese hueco en su capa: cambiar de anclaje no lo vuelve a medir.
                 modifier = Modifier
                     .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .graphicsLayer { translationY = miniPlayerSpace.contentOffset },
+                    .consumeWindowInsets(innerPadding),
             ) { page ->
                 when (Tab.entries[page]) {
-                    Tab.HOME -> HomeScreen()
+                    Tab.HOME -> HomeScreen(
+                        state = home,
+                        onPlay = { section, list, index ->
+                            homeViewModel.onPlayFrom(section)
+                            // Desde la tocada: lo de antes ya pasó, lo de después suena en orden.
+                            openSong(list[index], Tab.HOME, list.drop(index))
+                        },
+                        onToggleSelected = homeViewModel::onToggleSelected,
+                        onRetry = homeViewModel::onRetry,
+                        onRefresh = homeViewModel::onRefresh,
+                    )
                     Tab.SEARCH -> SearchScreen(
                         state = search,
                         onRetry = searchViewModel::onRetry,
                         onSongClick = { openSong(it, Tab.SEARCH, null) },
                         onListSongClick = { song, list -> openSong(song, Tab.SEARCH, list) },
                         onLoadMore = searchViewModel::onLoadMore,
-                        // Lee el estado de la Biblioteca por fila: el progreso de una descarga recompone solo su botón,
-                        // no la lista entera.
-                        songAction = { song ->
-                            val download by remember(song.url) { derivedStateOf { libraryState.value.downloads[song.url] } }
-                            val armed by remember(song.url) { derivedStateOf { libraryState.value.armedUrl == song.url } }
-                            DownloadControls(
-                                state = download,
-                                armed = armed,
-                                onDownloadClick = { libraryViewModel.onDownloadClick(song) },
-                                onCancelClick = { libraryViewModel.onCancelDownload(song) },
-                            )
-                        },
+                        onToggleSelected = searchViewModel::onToggleSelected,
+                        quickPlay = { song, list, hidden -> quickPlay(song, Tab.SEARCH, list, hidden) },
                     )
                     Tab.LIBRARY -> LibraryScreen(
                         state = library,
                         onSongClick = { openSong(it, Tab.LIBRARY, null) },
                         onToggleSelected = libraryViewModel::onToggleSelected,
                         onToggleFolderSelected = libraryViewModel::onToggleFolderSelected,
-                        onRevealDelete = libraryViewModel::onRevealDelete,
-                        onHideDelete = libraryViewModel::onHideDelete,
-                        onDeleteOneClick = libraryViewModel::onDeleteOneClick,
-                        onDeleteFolderClick = libraryViewModel::onDeleteFolderClick,
                         onToggleStorage = libraryViewModel::onToggleStorage,
                         onOpenFolder = libraryViewModel::onOpenFolder,
                         onStartDrag = libraryViewModel::onStartDrag,
@@ -320,19 +390,23 @@ fun LiroNavHost(
                         onDragUp = libraryViewModel::onDragUp,
                         onRefresh = libraryViewModel::onRefresh,
                         drag = libraryDrag,
+                        quickPlay = { song, hidden -> quickPlay(song, Tab.LIBRARY, null, hidden) },
                     )
                 }
             }
             // Sobre las pestañas y justo encima del mini-player o la barra: sube desde detrás de ellos.
-            // Anclado arriba, baja con el contenido hasta la barra.
             Box(
-                Modifier.fillMaxSize().padding(innerPadding).graphicsLayer { translationY = miniPlayerSpace.contentOffset },
+                Modifier.fillMaxSize().padding(innerPadding).padding(bottom = miniPlayerInset),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 val notice = library.notice
                 SuccessSheet(
                     message = when (notice) {
                         is LibraryNotice.SongsDeleted -> AnnotatedString(pluralStringResource(R.plurals.songs_deleted, notice.count, notice.count))
+                        is LibraryNotice.DownloadsStarted -> AnnotatedString(
+                            if (notice.count == 0) stringResource(R.string.downloads_none)
+                            else pluralStringResource(R.plurals.downloads_started, notice.count, notice.count),
+                        )
                         is LibraryNotice.FoldersDeleted -> AnnotatedString(pluralStringResource(R.plurals.folders_deleted, notice.count, notice.count))
                         // Sin comillas: el nombre se distingue por el color del acento. Se parte la plantilla (no se busca
                         // el nombre en el texto) para que una carpeta llamada "Carpeta" se resalte en su sitio.
@@ -351,7 +425,11 @@ fun LiroNavHost(
                         }
                         null -> null
                     },
-                    kind = if (notice is LibraryNotice.FolderCreated || notice is LibraryNotice.Moved) SuccessKind.Folder else SuccessKind.Deleted,
+                    kind = when (notice) {
+                        is LibraryNotice.FolderCreated, is LibraryNotice.Moved -> SuccessKind.Folder
+                        is LibraryNotice.DownloadsStarted -> SuccessKind.Download
+                        else -> SuccessKind.Deleted
+                    },
                     onDismiss = libraryViewModel::onNoticeShown,
                 )
             }
@@ -361,59 +439,60 @@ fun LiroNavHost(
                 // La última canción se recuerda para que la salida tras la X no quede vacía.
                 var lastSong by remember { mutableStateOf<Song?>(null) }
                 playingSong?.let { lastSong = it }
-                // Con el detalle abierto el mini-player solo se oculta en su capa y conserva su hueco: si lo soltara,
-                // la lista de debajo se volvería a medir (~40 ms) al abrir y al cerrar el detalle.
-                val hidden = animateFloatAsState(if (showPlayer) 1f else 0f, label = "miniPlayerHidden")
+                // Con el detalle abierto el mini-player solo se oculta en su capa y conserva su margen en las listas: si lo
+                // soltara, la lista de debajo se volvería a medir (~40 ms) al abrir y al cerrar el detalle.
                 // Ondas y posición cambian decenas de veces por segundo: solo las leen las ondas y la barra (lambdas). El resto
                 // del estado, que cambia poco, se congela mientras el detalle lo tapa.
                 val shown = remember { arrayOf(PlayerUiState()) }
                 val controls by remember { derivedStateOf { playerState.value.copy(levels = emptyList(), positionMs = 0) } }
-                FloatingMiniPlayer(
-                    visible = hasSong,
-                    layout = layout,
-                    space = miniPlayerSpace,
-                    onMoved = playerViewModel::onMiniPlayerMoved,
-                    // Bajo el header y no bajo innerPadding: el hueco que reserva arriba no debe moverle el área.
-                    // headerHeight no incluye la barra de estado (HeaderBar la añade antes de su modifier).
-                    modifier = Modifier
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                        .padding(
-                            top = with(LocalDensity.current) { headerHeight.toDp() },
-                            bottom = with(LocalDensity.current) { navBarHeight.toDp() },
-                        ),
+                // Fijo sobre la barra y por encima del contenido, que sigue debajo: al cerrarse solo se desvanece.
+                Box(
+                    Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { navBarHeight.toDp() }),
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    if (!showPlayer) shown[0] = controls
-                    val player = shown[0]
-                    lastSong?.let { song ->
-                        MiniPlayer(
-                            modifier = Modifier.graphicsLayer {
-                                alpha = 1f - hidden.value
-                                translationY = size.height * hidden.value
-                            },
-                            song = song,
-                            isPlaying = player.isPlaying,
-                            isLoading = player.isLoading && !player.isPlaying,
-                            playEnabled = player.details !is DetailsState.Error,
-                            // Vacías bajo el detalle: las ondas se detienen.
-                            levels = { if (showPlayer) emptyList() else playerState.value.levels },
-                            positionMs = { playerState.value.positionMs },
-                            durationMs = player.durationMs,
-                            repeat = player.repeat,
-                            autoNext = player.autoNext,
-                            hasPrevious = player.hasPrevious,
-                            hasNext = player.hasNext,
-                            canAutoNext = player.canAutoNext,
-                            compact = layout.compact,
-                            onExpand = { showPlayer = true },
-                            onPlayPause = playerViewModel::onPlayPause,
-                            onSeek = playerViewModel::onSeek,
-                            onPrevious = playerViewModel::onPrevious,
-                            onNext = playerViewModel::onNext,
-                            onToggleRepeat = playerViewModel::onToggleRepeat,
-                            onToggleAutoNext = playerViewModel::onToggleAutoNext,
-                            onToggleCompact = playerViewModel::onToggleMiniCompact,
-                            onClose = playerViewModel::onClose,
-                        )
+                    AnimatedVisibility(visible = hasSong, enter = fadeIn(), exit = fadeOut()) {
+                        if (!showPlayer) shown[0] = controls
+                        val player = shown[0]
+                        lastSong?.let { song ->
+                            MiniPlayer(
+                                modifier = Modifier
+                                    .onGloballyPositioned { miniBounds = it.boundsInRoot() }
+                                    // Deslizar hacia arriba hace crecer el detalle desde aquí, siguiendo al dedo.
+                                    .draggable(
+                                        state = sheetDrag,
+                                        orientation = Orientation.Vertical,
+                                        onDragStopped = { velocity ->
+                                            // Siempre se asienta en un extremo: el efecto de showPlayer no corre si no cambia.
+                                            showPlayer = playerShown.value > OPEN_FRACTION || velocity < -dismissVelocity
+                                            playerShown.animateTo(if (showPlayer) 1f else 0f, sheetSpring)
+                                        },
+                                    )
+                                    .graphicsLayer { alpha = 1f - crossfade(playerShown.value) },
+                                song = song,
+                                isPlaying = player.isPlaying,
+                                isLoading = player.isLoading && !player.isPlaying,
+                                playEnabled = player.details !is DetailsState.Error,
+                                // Vacías bajo el detalle: las ondas se detienen.
+                                levels = { if (showPlayer) emptyList() else playerState.value.levels },
+                                positionMs = { playerState.value.positionMs },
+                                durationMs = player.durationMs,
+                                repeat = player.repeat,
+                                autoNext = player.autoNext,
+                                hasPrevious = player.hasPrevious,
+                                hasNext = player.hasNext,
+                                canAutoNext = player.canAutoNext,
+                                compact = layout.compact,
+                                onExpand = { showPlayer = true },
+                                onPlayPause = playerViewModel::onPlayPause,
+                                onSeek = playerViewModel::onSeek,
+                                onPrevious = playerViewModel::onPrevious,
+                                onNext = playerViewModel::onNext,
+                                onToggleRepeat = playerViewModel::onToggleRepeat,
+                                onToggleAutoNext = playerViewModel::onToggleAutoNext,
+                                onToggleCompact = playerViewModel::onToggleMiniCompact,
+                                onClose = playerViewModel::onClose,
+                            )
+                        }
                     }
                 }
             }
@@ -426,21 +505,40 @@ fun LiroNavHost(
         ) {
             SettingsRoute(darkTheme = darkTheme, onToggleTheme = onToggleTheme, onBack = { showSettings = false })
         }
-        // El detalle queda compuesto mientras haya canción, oculto y sin colocar: al abrirlo solo se desliza (componerlo
-        // en ese momento costaba ~110 ms en el primer frame). Mismo muelle que el deslizamiento de Ajustes.
-        val playerShown = remember { Animatable(0f) }
         LaunchedEffect(showPlayer && hasSong) {
-            playerShown.animateTo(
-                if (showPlayer && hasSong) 1f else 0f,
-                spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f),
-            )
+            playerShown.animateTo(if (showPlayer && hasSong) 1f else 0f, sheetSpring)
+            // Ya oculto, la próxima vez abre en el reproductor.
+            if (!(showPlayer && hasSong)) mixSheet.reset()
         }
+        // Velo sobre lo de debajo mientras el detalle crece o se arrastra; solo se dibuja, no recibe toques.
+        if (hasSong) Box(
+            Modifier.fillMaxSize().drawBehind {
+                if (playerShown.value > 0f) drawRect(Color.Black.copy(alpha = SCRIM_ALPHA * playerShown.value))
+            },
+        )
         if (hasSong) Box(
             Modifier.layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
+                sheetHeight = placeable.height.coerceAtLeast(1)
                 layout(placeable.width, placeable.height) {
                     if (playerShown.value > 0f) placeable.placeWithLayer(0, 0) {
-                        translationX = placeable.width * (1f - playerShown.value)
+                        val p = playerShown.value
+                        val w = placeable.width.toFloat()
+                        val h = placeable.height.toFloat()
+                        // Sin mini-player medido (p. ej. desde la notificación), sube desde abajo.
+                        val mini = miniBounds.takeIf { it.width > 0f } ?: Rect(0f, h, w, h)
+                        // Escala uniforme hasta el ancho de la tarjeta (sin deformar) y recorte del alto: la pantalla se
+                        // reduce a la tarjeta del mini-player y vuelve a crecer desde ella.
+                        val s = lerp(mini.width / w, 1f, p)
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = s
+                        scaleY = s
+                        translationX = lerp(mini.left, 0f, p)
+                        translationY = lerp(mini.top, 0f, p)
+                        val clipHeight = lerp(mini.height / s, h, p)
+                        shape = GenericShape { size, _ -> addRect(Rect(0f, 0f, size.width, clipHeight)) }
+                        clip = true
+                        alpha = crossfade(p)
                     }
                 }
             },
@@ -448,6 +546,7 @@ fun LiroNavHost(
             PlayerRoute(
                 visible = { showPlayer },
                 viewModel = playerViewModel,
+                mixSheet = mixSheet,
                 darkTheme = darkTheme,
                 onBack = { showPlayer = false },
                 onToggleTheme = onToggleTheme,
@@ -455,13 +554,33 @@ fun LiroNavHost(
                 downloadArmed = playingSong != null && library.armedUrl == playingSong?.url,
                 onDownloadClick = { playingSong?.let(libraryViewModel::onDownloadClick) },
                 onCancelDownload = { playingSong?.let(libraryViewModel::onCancelDownload) },
+                modifier = Modifier.draggable(
+                    state = detailDrag,
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        if (mixSheet.dragging) {
+                            mixSheet.settle(velocity)
+                        } else {
+                            // Bajada más allá de un cuarto o gesto rápido: se minimiza desde donde quedó el dedo. Si no, vuelve arriba.
+                            showPlayer = !(playerShown.value < 0.75f || velocity > dismissVelocity)
+                            playerShown.animateTo(if (showPlayer) 1f else 0f, sheetSpring)
+                        }
+                    },
+                ),
             )
         }
+    }
     }
 }
 
 private const val KEYBOARD_HIDE_TIMEOUT_MS = 500L
 private const val SONG_LOAD_TIMEOUT_MS = 500L
+private val SHEET_DISMISS_VELOCITY = 1000.dp
+private const val SCRIM_ALPHA = 0.32f
+private const val OPEN_FRACTION = 0.25f // deslizando el mini-player hacia arriba, pasado esto el detalle se abre
+
+/** Opacidad del detalle (y la inversa, la del mini-player): se cruzan en el primer 30 % del recorrido. */
+private fun crossfade(p: Float) = (p / 0.3f).coerceIn(0f, 1f)
 
 /**
  * Cambio de pestaña con el eje compartido de Material: la saliente se desvanece desplazándose 30 dp hacia un lado y la
@@ -470,8 +589,19 @@ private const val SONG_LOAD_TIMEOUT_MS = 500L
  * sin recomponer ni medir. Con el pager, medir y redibujar las páginas en cada frame daba tirones.
  */
 @Composable
-private fun SharedAxisTabs(selected: Int, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
+private fun SharedAxisTabs(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    swipeEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (Int) -> Unit,
+) {
     var shown by remember { mutableIntStateOf(selected) }
+    // Deslizar no sigue al dedo: al soltar, si se recorrió bastante o fue rápido, hace lo mismo que tocar la barra.
+    // Pulsación larga y arrastre de la Biblioteca consumen el gesto antes (pase Initial), así que no llegan aquí.
+    val density = LocalDensity.current
+    var swipe by remember { mutableFloatStateOf(0f) }
+    val swipeState = rememberDraggableState { swipe += it }
     var previous by remember { mutableIntStateOf(selected) }
     val progress = remember { Animatable(1f) }
     // Un toque a mitad de animación parte de la pestaña que estaba entrando.
@@ -482,7 +612,22 @@ private fun SharedAxisTabs(selected: Int, modifier: Modifier = Modifier, content
         progress.snapTo(0f)
         progress.animateTo(1f, tween(TAB_TRANSITION_MS, easing = FastOutSlowInEasing))
     }
-    Box(modifier.fillMaxSize()) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .draggable(
+                state = swipeState,
+                orientation = Orientation.Horizontal,
+                enabled = swipeEnabled,
+                onDragStarted = { swipe = 0f },
+                onDragStopped = { velocity ->
+                    val far = with(density) { abs(swipe) > TAB_SWIPE_DISTANCE.toPx() || abs(velocity) > TAB_SWIPE_VELOCITY.toPx() }
+                    // Hacia la izquierda, la pestaña siguiente; en los extremos no pasa nada.
+                    val target = selected + if (swipe < 0f) 1 else -1
+                    if (far && swipe != 0f && target in Tab.entries.indices) onSelect(target)
+                },
+            ),
+    ) {
         Tab.entries.indices.forEach { page ->
             val visible by remember(page) {
                 derivedStateOf { page == shown || (page == previous && progress.value < 1f) }
@@ -517,3 +662,5 @@ private fun SharedAxisTabs(selected: Int, modifier: Modifier = Modifier, content
 }
 
 private const val TAB_TRANSITION_MS = 300
+private val TAB_SWIPE_DISTANCE = 56.dp
+private val TAB_SWIPE_VELOCITY = 1000.dp // por segundo

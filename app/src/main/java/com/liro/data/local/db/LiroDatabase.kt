@@ -4,28 +4,32 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.liro.data.local.db.dao.ChartDao
 import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.entity.FolderEntity
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.SongDao
-import com.liro.data.local.db.entity.ChartArtistEntity
-import com.liro.data.local.db.entity.ChartSongEntity
 import com.liro.data.local.db.entity.PlayEntity
 import com.liro.data.local.db.entity.SongEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, ChartSongEntity::class, ChartArtistEntity::class, FolderEntity::class],
-    version = 5,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class],
+    version = 6,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun playDao(): PlayDao
-    abstract fun chartDao(): ChartDao
     abstract fun folderDao(): FolderDao
 
     companion object {
+        /** v6: Buscar deja el ranking mundial por el historial del usuario; sus tablas se van. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `chart_songs`")
+                db.execSQL("DROP TABLE IF EXISTS `chart_artists`")
+            }
+        }
+
         /** v5: carpetas dentro de carpetas y canciones dentro de carpetas. El nombre pasa a ser único entre hermanas. */
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

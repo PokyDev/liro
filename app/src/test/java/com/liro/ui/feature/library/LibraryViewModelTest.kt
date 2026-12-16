@@ -182,6 +182,32 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun `descargar lo marcado arma, luego descarga solo lo que falta y avisa`() = runTest(dispatcher) {
+        val vm = newVm()
+        val c = Song("c", "C", "Artista", 200)
+        repository.statesFlow.value = mapOf("a" to DownloadState.Done, "b" to DownloadState.Failed)
+        runCurrent()
+        assertEquals(false, vm.onDownloadSelectedClick(listOf(a, b, c)))
+        assertEquals(true, vm.uiState.value.downloadSelectedArmed)
+        assertEquals(emptyList<Pair<String, Boolean>>(), repository.downloaded)
+        assertEquals(true, vm.onDownloadSelectedClick(listOf(a, b, c)))
+        assertEquals(false, vm.uiState.value.downloadSelectedArmed)
+        assertEquals(listOf("b" to true, "c" to false), repository.downloaded)
+        assertEquals(LibraryNotice.DownloadsStarted(2), vm.uiState.value.notice)
+    }
+
+    @Test
+    fun `descargar lo marcado se desarma a los 3 s`() = runTest(dispatcher) {
+        val vm = newVm()
+        vm.onDownloadSelectedClick(listOf(a))
+        advanceTimeBy(DOWNLOAD_CONFIRM_MS + 1L)
+        runCurrent()
+        assertEquals(false, vm.uiState.value.downloadSelectedArmed)
+        assertEquals(false, vm.onDownloadSelectedClick(listOf(a))) // vuelve a armar, no descarga
+        assertEquals(emptyList<Pair<String, Boolean>>(), repository.downloaded)
+    }
+
+    @Test
     fun `en curso o descargada no hace nada y un fallo se reintenta`() = runTest(dispatcher) {
         val vm = newVm()
         repository.statesFlow.value = mapOf("a" to DownloadState.Done, "b" to DownloadState.Failed)
@@ -306,57 +332,6 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun `eliminar una pide dos toques y solo borra esa`() = runTest(dispatcher) {
-        val vm = newVm()
-        vm.onRevealDelete(a.url)
-        vm.onDeleteOneClick(a)
-        assertEquals("a", vm.uiState.value.deleteArmedKey)
-        assertEquals(emptyList<String>(), repository.deleted)
-        vm.onDeleteOneClick(a)
-        runCurrent()
-        assertEquals(listOf("a"), repository.deleted)
-        assertEquals(LibraryNotice.SongsDeleted(1), vm.uiState.value.notice)
-        assertNull(vm.uiState.value.revealedKey)
-        assertNull(vm.uiState.value.deleteArmedKey)
-    }
-
-    @Test
-    fun `eliminar una se desarma a los 3 s sin borrar`() = runTest(dispatcher) {
-        repository.songsFlow.value = listOf(a, b)
-        val vm = newVm()
-        vm.onRevealDelete(a.url)
-        vm.onDeleteOneClick(a)
-        advanceTimeBy(DOWNLOAD_CONFIRM_MS + 1L)
-        runCurrent()
-        assertNull(vm.uiState.value.deleteArmedKey)
-        assertEquals("a", vm.uiState.value.revealedKey) // sigue abierta
-        assertEquals(emptyList<String>(), repository.deleted)
-    }
-
-    @Test
-    fun `eliminar una y descargar se excluyen al armar`() = runTest(dispatcher) {
-        val vm = newVm()
-        vm.onDownloadClick(b)
-        vm.onRevealDelete(a.url)
-        vm.onDeleteOneClick(a)
-        assertNull(vm.uiState.value.armedUrl)
-        vm.onDownloadClick(b)
-        assertNull(vm.uiState.value.deleteArmedKey)
-    }
-
-    @Test
-    fun `abrir otra fila o limpiar cierra la abierta y la desarma`() = runTest(dispatcher) {
-        val vm = newVm()
-        vm.onRevealDelete(a.url)
-        vm.onDeleteOneClick(a)
-        vm.onRevealDelete(b.url)
-        assertEquals("b", vm.uiState.value.revealedKey)
-        assertNull(vm.uiState.value.deleteArmedKey)
-        vm.onClearSelection()
-        assertNull(vm.uiState.value.revealedKey)
-    }
-
-    @Test
     fun `crear carpeta pide dos toques y avisa`() = runTest(dispatcher) {
         val vm = newVm()
         runCurrent()
@@ -433,6 +408,18 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun `la pulsacion larga marca y no desmarca`() = runTest(dispatcher) {
+        repository.songsFlow.value = listOf(a, b)
+        val vm = newVm()
+        runCurrent()
+        vm.onStartDrag(a)
+        assertEquals(setOf("a"), vm.uiState.value.selectedUrls)
+        vm.onStartDrag(a)
+        vm.onStartDrag(b)
+        assertEquals(setOf("a", "b"), vm.uiState.value.selectedUrls)
+    }
+
+    @Test
     fun `eliminar lo marcado borra solo las carpetas`() = runTest(dispatcher) {
         repository.songsFlow.value = listOf(a)
         folders.foldersFlow.value = listOf(f1, f2)
@@ -446,27 +433,6 @@ class LibraryViewModelTest {
         assertEquals(emptyList<String>(), repository.deleted)
         assertEquals(LibraryNotice.FoldersDeleted(1), vm.uiState.value.notice)
         assertFalse(vm.uiState.value.isSelecting)
-    }
-
-    @Test
-    fun `una sola fila abierta entre carpetas y canciones`() = runTest(dispatcher) {
-        repository.songsFlow.value = listOf(a)
-        folders.foldersFlow.value = listOf(f1)
-        val vm = newVm()
-        runCurrent()
-        vm.onRevealDelete(folderKey(f1))
-        vm.onDeleteFolderClick(f1)
-        assertEquals(folderKey(f1), vm.uiState.value.deleteArmedKey)
-        vm.onRevealDelete(a.url)
-        assertEquals(a.url, vm.uiState.value.revealedKey)
-        assertNull(vm.uiState.value.deleteArmedKey)
-        vm.onRevealDelete(folderKey(f1))
-        vm.onDeleteFolderClick(f1)
-        vm.onDeleteFolderClick(f1)
-        runCurrent()
-        assertEquals(emptyList<Folder>(), folders.foldersFlow.value)
-        assertNull(vm.uiState.value.revealedKey)
-        assertEquals(LibraryNotice.FoldersDeleted(1), vm.uiState.value.notice)
     }
 
     // --- Carpetas con contenido ---

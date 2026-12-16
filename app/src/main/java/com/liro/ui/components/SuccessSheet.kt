@@ -45,15 +45,20 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import androidx.annotation.DrawableRes
 import com.liro.R
 
 /** Qué salió bien: define el icono del aviso para que se distinga de un vistazo. */
-enum class SuccessKind { Deleted, Folder }
+enum class SuccessKind(@DrawableRes val icon: Int, val brand: Boolean) {
+    Deleted(R.drawable.ic_delete, brand = false),
+    Folder(R.drawable.ic_folder, brand = true),
+    Download(R.drawable.ic_download, brand = true),
+}
 
 /**
  * Aviso breve que sube desde abajo (p. ej. "Se eliminaron 3 canciones"). No bloquea la pantalla:
  * se va solo a los [SUCCESS_SHEET_MS] o deslizándolo hacia abajo. [message] null = oculto.
- * [kind] pone delante un círculo: papelera tenue al borrar, carpeta en Mint al crear o mover.
+ * [kind] pone delante un círculo: papelera tenue al borrar, carpeta en Mint al crear o mover, ↓ en Mint al descargar.
  */
 @Composable
 fun SuccessSheet(message: AnnotatedString?, kind: SuccessKind, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
@@ -88,7 +93,7 @@ fun SuccessSheet(message: AnnotatedString?, kind: SuccessKind, onDismiss: () -> 
         ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val colors = MaterialTheme.colorScheme
-                val created = shownKind == SuccessKind.Folder
+                val created = shownKind.brand
                 Box(
                     Modifier
                         .size(36.dp)
@@ -96,7 +101,7 @@ fun SuccessSheet(message: AnnotatedString?, kind: SuccessKind, onDismiss: () -> 
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(if (created) R.drawable.ic_folder else R.drawable.ic_delete),
+                        painter = painterResource(shownKind.icon),
                         contentDescription = null,
                         tint = if (created) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),

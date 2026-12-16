@@ -94,8 +94,6 @@ class LibraryViewModel @Inject constructor(
             )
         }
         if (!_uiState.value.isSelecting) disarmDelete()
-        val revealed = _uiState.value.revealedKey
-        if (revealed != null && revealed !in urls && folders.none { folderKey(it) == revealed }) onHideDelete()
     }
 
     /**
@@ -104,15 +102,36 @@ class LibraryViewModel @Inject constructor(
      */
     fun onDownloadClick(song: Song) {
         val state = _uiState.value
-        val current = state.downloads[song.url]
-        if (current != null && current != DownloadState.Failed) return
+        if (!canDownload(song)) return
         if (state.armedUrl == song.url) {
             disarm()
-            repository.download(song, retry = current == DownloadState.Failed)
+            download(song)
         } else {
             arm { it.copy(armedUrl = song.url) }
         }
     }
+
+    /**
+     * "Descargar" de la hoja de selección de Buscar. Primer toque: arma durante [DOWNLOAD_CONFIRM_MS] y devuelve false.
+     * Segundo a tiempo: descarga las que faltan (las descargadas o en curso se omiten), avisa cuántas y devuelve true.
+     */
+    fun onDownloadSelectedClick(songs: Collection<Song>): Boolean {
+        if (songs.isEmpty()) return false
+        if (!_uiState.value.downloadSelectedArmed) {
+            arm { it.copy(downloadSelectedArmed = true) }
+            return false
+        }
+        disarm()
+        val pending = songs.filter(::canDownload)
+        pending.forEach(::download)
+        _uiState.update { it.copy(notice = LibraryNotice.DownloadsStarted(pending.size)) }
+        return true
+    }
+
+    /** Sin descargar, o falló: se puede (re)intentar. En cola, en curso o descargada, no. */
+    private fun canDownload(song: Song) = _uiState.value.downloads[song.url].let { it == null || it == DownloadState.Failed }
+
+    private fun download(song: Song) = repository.download(song, retry = _uiState.value.downloads[song.url] == DownloadState.Failed)
 
     /** Cancelar no pide confirmación: no se pierde nada que no se pueda volver a descargar. */
     fun onCancelDownload(song: Song) = repository.cancel(song.url)
@@ -124,7 +143,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * Deslizar la fila (o tocarla en el modo selección) la marca o desmarca. La primera entra en el modo; sin ninguna, se sale.
+     * Mantener pulsada la fila (o tocarla en el modo selección) la marca o desmarca. La primera entra en el modo; sin ninguna, se sale.
      * Marcar una canción desmarca las carpetas.
      */
     fun onToggleSelected(song: Song) {
@@ -140,48 +159,10 @@ class LibraryViewModel @Inject constructor(
         if (selected.isEmpty()) disarmDelete()
     }
 
-    /** Back o salir de la Biblioteca: también cierra la fila abierta a la izquierda. */
+    /** Back, tocar fuera o salir de la Biblioteca. */
     fun onClearSelection() {
         disarmDelete()
-        onHideDelete()
         _uiState.update { it.copy(selectedUrls = emptySet(), selectedFolderIds = emptySet()) }
-    }
-
-    /** Deslizar una fila ([key]: URL de la canción o [folderKey]) a la izquierda deja a la vista su "Eliminar" y cierra la que estuviera abierta. */
-    fun onRevealDelete(key: String) {
-        onHideDelete()
-        _uiState.update { it.copy(revealedKey = key) }
-    }
-
-    fun onHideDelete() {
-        if (_uiState.value.deleteArmedKey != null) disarm()
-        _uiState.update { it.copy(revealedKey = null) }
-    }
-
-    /** Primer toque: arma el "Eliminar" de la fila durante [DOWNLOAD_CONFIRM_MS]. Segundo a tiempo: borra esa canción. */
-    fun onDeleteOneClick(song: Song) = deleteOne(song.url) {
-        repository.delete(song.url)
-        LibraryNotice.SongsDeleted(1)
-    }
-
-    /** Como [onDeleteOneClick], para una carpeta. */
-    fun onDeleteFolderClick(folder: Folder) = deleteOne(folderKey(folder)) {
-        folderRepository.delete(setOf(folder.id))
-        observe()
-        LibraryNotice.FoldersDeleted(1)
-    }
-
-    private fun deleteOne(key: String, delete: suspend () -> LibraryNotice) {
-        if (_uiState.value.deleteArmedKey != key) {
-            arm { it.copy(deleteArmedKey = key) }
-            return
-        }
-        disarm()
-        _uiState.update { it.copy(revealedKey = null) }
-        viewModelScope.launch {
-            val notice = delete()
-            _uiState.update { it.copy(notice = notice) }
-        }
     }
 
     /** Primer toque: arma "Eliminar" durante [DOWNLOAD_CONFIRM_MS]. Segundo a tiempo: borra todo lo marcado (canciones o carpetas). */
@@ -252,7 +233,6 @@ class LibraryViewModel @Inject constructor(
      * Siempre se sube, así que el destino nunca está dentro de una carpeta arrastrada.
      */
     fun onDragUp() {
-        onHideDelete()
         _uiState.update { it.copy(openedFolderId = it.currentFolder?.parentId ?: Folder.ROOT) }
     }
 
@@ -262,16 +242,14 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * Pulsación larga sobre una fila para arrastrarla: si no estaba marcada, se marca (con las mismas reglas que
-     * deslizarla), así se arrastra junto a lo ya marcado o, sin nada marcado, sola.
+     * Pulsación larga sobre una fila: si no estaba marcada, se marca, así se arrastra junto a lo ya marcado o, sin nada
+     * marcado, sola. Ya marcada no se desmarca.
      */
     fun onStartDrag(song: Song) {
-        onHideDelete()
         if (song.url !in _uiState.value.selectedUrls) onToggleSelected(song)
     }
 
     fun onStartDrag(folder: Folder) {
-        onHideDelete()
         if (folder.id !in _uiState.value.selectedFolderIds) onToggleFolderSelected(folder)
     }
 
@@ -285,7 +263,7 @@ class LibraryViewModel @Inject constructor(
         val folderIds = state.selectedFolderIds
         if (urls.isEmpty() && folderIds.isEmpty()) return
         disarm()
-        _uiState.update { it.copy(selectedUrls = emptySet(), selectedFolderIds = emptySet(), revealedKey = null) }
+        _uiState.update { it.copy(selectedUrls = emptySet(), selectedFolderIds = emptySet()) }
         val targetName = state.folders.firstOrNull { it.id == folderId }?.name
         viewModelScope.launch {
             val notice = if (folderIds.isNotEmpty()) {
@@ -310,7 +288,9 @@ class LibraryViewModel @Inject constructor(
 
     private fun disarm() {
         disarmJob?.cancel()
-        _uiState.update { it.copy(armedUrl = null, deleteArmed = false, deleteArmedKey = null, createArmed = false) }
+        _uiState.update {
+            it.copy(armedUrl = null, deleteArmed = false, createArmed = false, downloadSelectedArmed = false)
+        }
     }
 
     private fun disarmDelete() {

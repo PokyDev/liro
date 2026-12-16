@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,16 +38,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liro.R
-import com.liro.model.Chart
-import com.liro.model.ChartArtist
+import com.liro.model.Artist
+import com.liro.model.ListeningFavorites
 import com.liro.model.Song
+import com.liro.ui.components.SelectableSongRow
 import com.liro.ui.components.Artwork
-import com.liro.ui.components.SongItem
-import com.liro.ui.components.viewsLabel
+import com.liro.ui.components.LocalMiniPlayerInset
+import com.liro.ui.components.playsLabel
 import com.liro.ui.theme.LiroTheme
 
 /**
- * Buscar sin búsqueda: lo último que pusiste, lo más escuchado en el mundo esta semana y los artistas del momento.
+ * Buscar sin búsqueda, solo con el historial del usuario: lo último que puso, lo que más escucha y sus artistas.
  * Tocar una canción la pone con su sección como cola (fija: lo reciente se reordena mientras suena).
  */
 @Composable
@@ -54,46 +56,55 @@ fun ListeningSections(
     home: SearchHome,
     onSongClick: (Song, List<Song>) -> Unit,
     modifier: Modifier = Modifier,
-    songAction: (@Composable (Song) -> Unit)? = null,
+    /** Marcadas para descargar (por URL): la misma canción en las dos secciones es una sola marca. */
+    selected: Map<String, Song> = emptyMap(),
+    onToggleSelected: (Song) -> Unit = {},
+    quickPlay: (@Composable (Song, List<Song>?, hidden: Boolean) -> Unit)? = null,
 ) {
     val recent = home.recent.orEmpty()
-    val chart = home.chart ?: Chart()
+    val favorites = home.favorites ?: ListeningFavorites()
+    val top = favorites.songs.map { it.first }
     LazyColumn(
         modifier = modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 24.dp + LocalMiniPlayerInset.current),
     ) {
         if (recent.isNotEmpty()) {
             sectionHeader("recent", R.string.search_recent)
             items(recent, key = { "recent-${it.url}" }) { song ->
-                SongItem(
+                SelectableSongRow(
                     song = song,
+                    selected = song.url in selected,
+                    selecting = selected.isNotEmpty(),
+                    onToggle = { onToggleSelected(song) },
                     onClick = { onSongClick(song, recent) },
-                    trailing = songAction?.let { { it(song) } },
+                    quickPlay = quickPlay?.let { { hidden -> it(song, recent, hidden) } },
                     modifier = Modifier.animateItem(),
                 )
             }
         }
-        if (chart.songs.isNotEmpty()) {
-            sectionHeader("top", R.string.search_top_songs, R.string.search_this_week)
-            itemsIndexed(chart.songs, key = { _, song -> "top-${song.url}" }) { index, song ->
-                SongItem(
+        if (top.isNotEmpty()) {
+            sectionHeader("top", R.string.search_top_songs, R.string.search_for_you)
+            itemsIndexed(favorites.songs, key = { _, (song, _) -> "top-${song.url}" }) { index, (song, plays) ->
+                SelectableSongRow(
                     song = song,
-                    onClick = { onSongClick(song, chart.songs) },
-                    trailing = songAction?.let { { it(song) } },
-                    leading = {
-                        Rank(index + 1)
-                        Spacer(Modifier.width(12.dp))
-                    },
+                    selected = song.url in selected,
+                    selecting = selected.isNotEmpty(),
+                    onToggle = { onToggleSelected(song) },
+                    onClick = { onSongClick(song, top) },
+                    plays = plays,
+                    // El puesto va justo antes del botón; sin botón, al final de la fila.
+                    quickPlay = quickPlay?.let { { hidden -> Rank(index + 1); it(song, top, hidden) } },
+                    trailing = if (quickPlay == null) ({ Rank(index + 1) }) else null,
                     modifier = Modifier.animateItem(),
                 )
             }
         }
-        if (chart.artists.isNotEmpty()) {
+        if (favorites.artists.isNotEmpty()) {
             sectionHeader("artists", R.string.search_top_artists)
-            chart.artists.chunked(2).forEachIndexed { row, artists ->
+            favorites.artists.chunked(2).forEachIndexed { row, artists ->
                 item(key = "artists-$row") {
                     Row(
-                        modifier = Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 4.dp).animateItem(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         artists.forEach { ArtistCard(it, Modifier.weight(1f)) }
@@ -106,7 +117,7 @@ fun ListeningSections(
     }
 }
 
-/** Título de sección con la voz del EmptyState (negrita, versalitas) y, a la derecha, a qué periodo se refiere. */
+/** Título de sección con la voz del EmptyState (negrita, versalitas) y, a la derecha, de quién o de cuándo es. */
 private fun LazyListScope.sectionHeader(key: String, @StringRes title: Int, @StringRes period: Int? = null) = item(key = "header-$key") {
     Row(
         modifier = Modifier
@@ -134,25 +145,30 @@ private fun LazyListScope.sectionHeader(key: String, @StringRes title: Int, @Str
     }
 }
 
-/** Puesto en el top del mes: el acento de marca en grande, para leer el orden de un vistazo. */
+/**
+ * Puesto en tu top: del ancho del botón de reproducir que tiene al lado, en el acento de marca. No se oculta al
+ * seleccionar (solo el botón): el orden sigue leyéndose.
+ */
 @Composable
 private fun Rank(position: Int) {
+    val description = stringResource(R.string.search_rank, position)
     Text(
         text = position.toString(),
-        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
         fontWeight = FontWeight.Black,
         color = MaterialTheme.colorScheme.tertiary,
         textAlign = TextAlign.Center,
-        modifier = Modifier.width(24.dp),
+        maxLines = 1,
+        modifier = Modifier.widthIn(min = 48.dp).semantics { contentDescription = description },
     )
 }
 
 /**
- * Artista del momento: tarjeta cuadrada con su foto en círculo (lo que lo distingue de las portadas cuadradas),
- * nombre y vistas de la semana. Aún no se puede tocar; TalkBack la lee entera de una vez.
+ * Artista favorito: tarjeta cuadrada con la portada de su canción más escuchada en círculo (lo que la distingue de
+ * las portadas cuadradas), nombre y tus reproducciones. Aún no se puede tocar; TalkBack la lee entera de una vez.
  */
 @Composable
-private fun ArtistCard(artist: ChartArtist, modifier: Modifier = Modifier) {
+private fun ArtistCard(artist: Artist, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .aspectRatio(1f)
@@ -181,26 +197,23 @@ private fun ArtistCard(artist: ChartArtist, modifier: Modifier = Modifier) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (artist.viewCount >= 0) {
-            Text(
-                text = viewsLabel(artist.viewCount),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+        Text(
+            text = playsLabel(artist.plays),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
 private val previewHome = SearchHome(
     recent = List(3) { Song("r$it", "Escuchada hace poco $it", "Artista $it", 185) },
-    chart = Chart(
-        songs = List(5) { Song("t$it", "Lo más sonado $it", "Artista $it", -1, viewCount = 48_000_000L - it * 6_000_000) },
+    favorites = ListeningFavorites(
+        songs = List(5) { Song("t$it", "La que más suena $it", "Artista $it", 214) to 42 - it * 7 },
         artists = listOf(
-            ChartArtist("Bad Bunny", null, 512_000_000),
-            ChartArtist("Taylor Swift", null, 401_000_000),
-            ChartArtist("Karol G", null, 322_000_000),
-            ChartArtist("BTS", null, 287_000_000),
+            Artist("Soda Stereo", null, 96),
+            Artist("Karol G", null, 58),
+            Artist("Shakira", null, 31),
         ),
     ),
 )

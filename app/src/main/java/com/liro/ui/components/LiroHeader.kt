@@ -71,7 +71,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -81,13 +83,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.ui.theme.LiroTheme
 
 /**
  * Cabecera: imagotipo, acceso a Ajustes y botón de tema (Sol en oscuro, Luna en claro).
- * En Biblioteca se suma delante de Ajustes el botón de crear carpeta, o el ⋮ de la selección si hay algo marcado;
+ * Con algo marcado (Biblioteca o Buscar) entra delante de Ajustes el ⋮ de la selección. En Biblioteca, si no, el botón
+ * de crear carpeta;
  * dentro de una carpeta, el imagotipo se funde a ← y su nombre.
  * En Buscar se suma la lupa a la derecha (empuja a los otros botones) y, al tocarla, el campo de búsqueda
  * se despliega desde la lupa y cubre la cabecera.
@@ -104,9 +108,17 @@ fun LiroHeader(
     onOpenSearch: () -> Unit = {},
     onQueryChange: (String) -> Unit = {},
     onCloseSearch: () -> Unit = {},
+    /** Buscar en el teclado. */
+    onSearchSubmit: () -> Unit = {},
+    /** Búsquedas recientes que coinciden con lo escrito: flotan bajo el campo. */
+    suggestions: List<String> = emptyList(),
+    onSuggestionClick: (String) -> Unit = {},
     showSelectionMenu: Boolean = false,
-    deleteArmed: Boolean = false,
-    onDeleteSelected: () -> Unit = {},
+    /** Acción principal de la hoja del ⋮: "Eliminar" en la Biblioteca, "Descargar" en Buscar. */
+    selectionAction: String = "",
+    selectionTone: ConfirmTone = ConfirmTone.Danger,
+    selectionArmed: Boolean = false,
+    onSelectionAction: () -> Unit = {},
     showCreateFolder: Boolean = false,
     createFolderMenu: @Composable () -> Unit = {},
     moveTargets: List<MoveTarget> = emptyList(),
@@ -171,7 +183,7 @@ fun LiroHeader(
                 ) {
                     createFolderMenu()
                 }
-                // Biblioteca con algo marcado: el ⋮ entra a la izquierda de Ajustes y los desplaza, como la lupa.
+                // Con algo marcado: el ⋮ entra a la izquierda de Ajustes y los desplaza, como la lupa.
                 AnimatedVisibility(
                     visible = showSelectionMenu,
                     enter = fadeIn(tween(300)) + expandHorizontally(tween(300, easing = FastOutSlowInEasing)),
@@ -182,8 +194,10 @@ fun LiroHeader(
                 // Fuera del AnimatedVisibility: al borrar, el ⋮ se va y la hoja debe poder bajar con su animación.
                 SelectionSheet(
                     open = selectionSheetOpen,
-                    deleteArmed = deleteArmed,
-                    onDeleteClick = onDeleteSelected,
+                    actionLabel = selectionAction,
+                    actionTone = selectionTone,
+                    actionArmed = selectionArmed,
+                    onActionClick = onSelectionAction,
                     moveTargets = moveTargets,
                     onMoveTo = onMoveTo,
                     onDismiss = { selectionSheetOpen = false },
@@ -212,7 +226,7 @@ fun LiroHeader(
                 exit = fadeOut(tween(200)) +
                     shrinkHorizontally(tween(300, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End),
             ) {
-                SearchField(query, onQueryChange, onCloseSearch)
+                SearchField(query, onQueryChange, onCloseSearch, onSearchSubmit, suggestions, onSuggestionClick)
             }
         }
     }
@@ -309,19 +323,38 @@ fun rememberAnimationsOff(): Boolean {
     }
 }
 
-/** Píldora con lupa, texto y X. Al aparecer pide el foco para que salga el teclado. */
+/**
+ * Píldora con lupa, texto, borrador (con texto) y X. Al aparecer pide el foco para que salga el teclado.
+ * Bajo ella flotan las búsquedas recientes que coinciden ([RecentSearchesMenu]).
+ */
 @Composable
-private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose: () -> Unit) {
+private fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    onSubmit: () -> Unit,
+    suggestions: List<String>,
+    onSuggestionClick: (String) -> Unit,
+) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     val accent = MaterialTheme.colorScheme.tertiary
     val selection = TextSelectionColors(handleColor = accent, backgroundColor = accent.copy(alpha = 0.35f))
+    val density = LocalDensity.current
+    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+    RecentSearchesMenu(
+        suggestions = suggestions,
+        query = query,
+        width = with(density) { fieldSize.width.toDp() },
+        top = fieldSize.height + with(density) { 6.dp.roundToPx() },
+        onClick = onSuggestionClick,
+    )
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp).onSizeChanged { fieldSize = it },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(16.dp))
@@ -340,7 +373,7 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose:
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit(); keyboard?.hide() }),
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {
@@ -355,6 +388,20 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose:
                         }
                     },
                 )
+            }
+            // Borra lo escrito sin cerrar el campo: el foco y el teclado se quedan.
+            AnimatedVisibility(
+                visible = query.isNotEmpty(),
+                enter = fadeIn(tween(200)) + expandHorizontally(tween(250, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150)) + shrinkHorizontally(tween(250, easing = FastOutSlowInEasing)),
+            ) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_eraser),
+                        contentDescription = stringResource(R.string.search_clear),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             IconButton(onClick = onClose) {
                 Icon(
