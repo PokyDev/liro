@@ -194,6 +194,7 @@ fun LiroHeader(
                 // Fuera del AnimatedVisibility: al borrar, el ⋮ se va y la hoja debe poder bajar con su animación.
                 SelectionSheet(
                     open = selectionSheetOpen,
+                    title = stringResource(R.string.library_select_menu),
                     actionLabel = selectionAction,
                     actionTone = selectionTone,
                     actionArmed = selectionArmed,

@@ -4,7 +4,9 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.liro.data.local.db.dao.FavoriteDao
 import com.liro.data.local.db.dao.FolderDao
+import com.liro.data.local.db.entity.FavoriteEntity
 import com.liro.data.local.db.entity.FolderEntity
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.SongDao
@@ -12,16 +14,28 @@ import com.liro.data.local.db.entity.PlayEntity
 import com.liro.data.local.db.entity.SongEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class],
-    version = 6,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class],
+    version = 7,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun playDao(): PlayDao
     abstract fun folderDao(): FolderDao
+    abstract fun favoriteDao(): FavoriteDao
 
     companion object {
+        /** v7: canciones favoritas. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `favorites` (`url` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, " +
+                        "`durationSeconds` INTEGER NOT NULL, `thumbnailUrl` TEXT, `artworkUrl` TEXT, `addedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`url`))",
+                )
+            }
+        }
+
         /** v6: Buscar deja el ranking mundial por el historial del usuario; sus tablas se van. */
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -39,6 +39,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -69,27 +71,40 @@ fun SelectionMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /**
- * Hoja inferior del ⋮, con el estilo de la de crear carpeta: "Mover a" (las carpetas posibles, como árbol; solo si hay)
- * y la acción principal a todo el ancho, con relleno siempre visible ("Eliminar" en la Biblioteca, "Descargar" en Buscar).
+ * Hoja inferior con el estilo de la de crear carpeta: [title], "Mover a" (las carpetas posibles, como árbol; solo si hay)
+ * y la acción principal a todo el ancho, con relleno siempre visible. La usan el ⋮ de selección ("Eliminar" en la
+ * Biblioteca, "Descargar" en Buscar) y el corazón ("¿Eliminar de favoritos?", que abre ya armada).
  * Mover es un solo toque y baja la hoja: se deshace moviendo otra vez.
  * La acción pide dos toques: el primero la cambia a "¿Seguro?" con un velo que se retira en [DOWNLOAD_CONFIRM_MS];
- * si se acaba, el ViewModel la desarma y no pasa nada. El segundo la hace sobre lo marcado y baja la hoja.
- * Se cierra también tocando el velo, deslizando el asa hacia abajo o con Back.
+ * si se acaba, el ViewModel la desarma (o cierra la hoja) y no pasa nada. El segundo la hace y baja la hoja.
+ * Se cierra también tocando el velo, deslizando el asa hacia abajo o con Back. Si [open] pasa a false desde fuera,
+ * baja con su animación en vez de desaparecer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionSheet(
     open: Boolean,
+    title: String,
     actionLabel: String,
     actionTone: ConfirmTone,
     actionArmed: Boolean,
     onActionClick: () -> Unit,
-    moveTargets: List<MoveTarget>,
-    onMoveTo: (Long) -> Unit,
     onDismiss: () -> Unit,
+    moveTargets: List<MoveTarget> = emptyList(),
+    onMoveTo: (Long) -> Unit = {},
+    armedLabel: String = stringResource(R.string.delete_sure),
 ) {
-    if (!open) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (open) {
+            shown = true
+        } else if (shown) {
+            sheetState.hide()
+            shown = false
+        }
+    }
+    if (!open && !shown) return
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -98,7 +113,9 @@ fun SelectionSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         SelectionSheetContent(
+            title = title,
             actionLabel = actionLabel,
+            armedLabel = armedLabel,
             actionTone = actionTone,
             actionArmed = actionArmed,
             moveTargets = moveTargets,
@@ -117,18 +134,22 @@ fun SelectionSheet(
 
 @Composable
 private fun SelectionSheetContent(
+    title: String,
     actionLabel: String,
     actionTone: ConfirmTone,
     actionArmed: Boolean,
     onActionClick: () -> Unit,
+    armedLabel: String = stringResource(R.string.delete_sure),
     moveTargets: List<MoveTarget> = emptyList(),
     onMoveTo: (Long) -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
         Text(
-            text = stringResource(R.string.library_select_menu),
+            text = title,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )
         if (moveTargets.isNotEmpty()) {
@@ -138,7 +159,7 @@ private fun SelectionSheetContent(
         Spacer(Modifier.height(20.dp))
         ConfirmButton(
             label = actionLabel,
-            armedLabel = stringResource(R.string.delete_sure),
+            armedLabel = armedLabel,
             armed = actionArmed,
             onClick = onActionClick,
             modifier = Modifier.fillMaxWidth(),
@@ -284,6 +305,7 @@ private fun SelectionSheetPreview() {
     LiroTheme {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             SelectionSheetContent(
+                title = stringResource(R.string.library_select_menu),
                 actionLabel = stringResource(R.string.delete),
                 actionTone = ConfirmTone.Danger,
                 actionArmed = false,
@@ -299,7 +321,7 @@ private fun SelectionSheetPreview() {
 private fun SelectionSheetArmedPreview() {
     LiroTheme(darkTheme = false) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            SelectionSheetContent(stringResource(R.string.delete), ConfirmTone.Danger, actionArmed = true, onActionClick = {})
+            SelectionSheetContent(stringResource(R.string.library_select_menu), stringResource(R.string.delete), ConfirmTone.Danger, actionArmed = true, onActionClick = {})
         }
     }
 }
@@ -309,7 +331,18 @@ private fun SelectionSheetArmedPreview() {
 private fun SelectionSheetDownloadPreview() {
     LiroTheme {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            SelectionSheetContent(stringResource(R.string.download), ConfirmTone.Brand, actionArmed = false, onActionClick = {})
+            SelectionSheetContent(stringResource(R.string.library_select_menu), stringResource(R.string.download), ConfirmTone.Brand, actionArmed = false, onActionClick = {})
+        }
+    }
+}
+
+@Preview(name = "Oscuro · Favoritos")
+@Composable
+private fun SelectionSheetFavoritePreview() {
+    LiroTheme {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            val sure = stringResource(R.string.favorite_remove_sure)
+            SelectionSheetContent("Tití me preguntó", sure, ConfirmTone.Danger, actionArmed = true, onActionClick = {}, armedLabel = sure)
         }
     }
 }

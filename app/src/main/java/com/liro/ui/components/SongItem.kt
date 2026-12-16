@@ -76,12 +76,12 @@ fun SongItem(
     edgePadding: Dp = 20.dp,
     /** Escuchas del usuario: si viene, ocupa el lugar de las vistas. */
     plays: Int? = null,
-    /** Reproducir sin abrir el detalle ([QuickPlayButton]), antes de [trailing]. */
-    quickPlay: (@Composable () -> Unit)? = null,
+    /** Corazón de favoritas ([FavoriteButton]), antes de [trailing]. */
+    favorite: (@Composable () -> Unit)? = null,
     /** Si es la que suena. null: lo decide [LocalNowPlaying] por la URL (el mix lo da por posición). */
     current: Boolean? = null,
 ) {
-    val hasButtons = quickPlay != null || trailing != null
+    val hasButtons = favorite != null || trailing != null
     val nowPlaying = LocalNowPlaying.current
     val byUrl by remember(song.url, nowPlaying) { derivedStateOf { nowPlaying.value.url == song.url } }
     val isCurrent = current ?: byUrl
@@ -146,7 +146,7 @@ fun SongItem(
             }
         }
         if (hasButtons) Spacer(Modifier.width(8.dp))
-        quickPlay?.invoke()
+        favorite?.invoke()
         trailing?.invoke()
     }
 }

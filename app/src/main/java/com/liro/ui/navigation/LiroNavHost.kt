@@ -74,7 +74,7 @@ import com.liro.ui.components.LocalMiniPlayerInset
 import com.liro.ui.components.LocalNowPlaying
 import com.liro.ui.components.NowPlaying
 import com.liro.ui.components.MiniPlayer
-import com.liro.ui.components.QuickPlayButton
+import com.liro.ui.components.FavoriteButton
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.layout.onSizeChanged
@@ -86,7 +86,9 @@ import com.liro.ui.components.CreateFolderButton
 import com.liro.ui.feature.home.HomeScreen
 import com.liro.ui.feature.home.HomeViewModel
 import com.liro.ui.components.ConfirmTone
+import com.liro.ui.components.SelectionSheet
 import com.liro.ui.feature.library.LibraryDragState
+import com.liro.ui.feature.favorites.FavoritesViewModel
 import com.liro.ui.feature.library.LibraryNotice
 import com.liro.ui.feature.library.LibraryScreen
 import com.liro.ui.feature.library.LibraryViewModel
@@ -144,6 +146,9 @@ fun LiroNavHost(
     val library by libraryState
     // Aquí y no en la Biblioteca: la ← del header también es un sitio donde soltar lo que se arrastra.
     val libraryDrag = remember { LibraryDragState() }
+    val favoritesViewModel: FavoritesViewModel = hiltViewModel()
+    // Sin `by`: cada corazón lee su canción; marcar una no recompone las listas.
+    val favoritesState = favoritesViewModel.uiState.collectAsStateWithLifecycle()
     val homeViewModel: HomeViewModel = hiltViewModel()
     val home by homeViewModel.uiState.collectAsStateWithLifecycle()
     val onSearchTab = selectedTab == Tab.SEARCH.ordinal
@@ -181,19 +186,10 @@ fun LiroNavHost(
         keyboard?.hide()
         focusManager.clearFocus()
     }
-    // El botón de la fila: suena sin abrir el detalle (solo aparece el mini-player); en la que suena, pausa/reanuda.
-    // Lee la canción por fila: cambiar de canción o pausar recompone solo los botones, no las listas.
-    val quickPlay: @Composable (Song, Tab, List<Song>?, Boolean) -> Unit = { song, source, list, hidden ->
-        val playing by remember(song.url) {
-            derivedStateOf { playerState.value.let { it.song?.url == song.url && (it.isPlaying || it.isLoading) } }
-        }
-        QuickPlayButton(
-            playing = playing,
-            hidden = hidden,
-            onClick = {
-                if (playerState.value.song?.url == song.url) playerViewModel.onPlayPause() else playSong(song, source, list)
-            },
-        )
+    // El corazón de la fila. Lee su estado por fila: marcar una canción recompone solo su botón, no las listas.
+    val favorite: @Composable (Song, Boolean) -> Unit = { song, hidden ->
+        val isFavorite by remember(song.url) { derivedStateOf { song.url in favoritesState.value.urls } }
+        FavoriteButton(favorite = isFavorite, hidden = hidden, onClick = { favoritesViewModel.onFavoriteClick(song) })
     }
     val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
         playSong(song, source, list)
@@ -375,7 +371,7 @@ fun LiroNavHost(
                         onListSongClick = { song, list -> openSong(song, Tab.SEARCH, list) },
                         onLoadMore = searchViewModel::onLoadMore,
                         onToggleSelected = searchViewModel::onToggleSelected,
-                        quickPlay = { song, list, hidden -> quickPlay(song, Tab.SEARCH, list, hidden) },
+                        favorite = favorite,
                     )
                     Tab.LIBRARY -> LibraryScreen(
                         state = library,
@@ -390,10 +386,26 @@ fun LiroNavHost(
                         onDragUp = libraryViewModel::onDragUp,
                         onRefresh = libraryViewModel::onRefresh,
                         drag = libraryDrag,
-                        quickPlay = { song, hidden -> quickPlay(song, Tab.LIBRARY, null, hidden) },
+                        favorite = favorite,
                     )
                 }
             }
+            // Quitar una favorita se confirma aquí: la hoja abre ya armada y baja sola si se acaba el plazo.
+            // Derivado: leer favoritesState entero recompondría las pestañas al marcar cualquier canción.
+            val removing by remember { derivedStateOf { favoritesState.value.removing } }
+            var lastRemoving by remember { mutableStateOf<Song?>(null) }
+            if (removing != null) lastRemoving = removing
+            val removeSure = stringResource(R.string.favorite_remove_sure)
+            SelectionSheet(
+                open = removing != null,
+                title = lastRemoving?.title.orEmpty(), // la última: mientras baja, removing ya es null
+                actionLabel = removeSure,
+                armedLabel = removeSure,
+                actionTone = ConfirmTone.Danger,
+                actionArmed = true,
+                onActionClick = favoritesViewModel::onConfirmRemove,
+                onDismiss = favoritesViewModel::onDismissRemove,
+            )
             // Sobre las pestañas y justo encima del mini-player o la barra: sube desde detrás de ellos.
             Box(
                 Modifier.fillMaxSize().padding(innerPadding).padding(bottom = miniPlayerInset),

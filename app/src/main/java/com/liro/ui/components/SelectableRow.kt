@@ -128,7 +128,7 @@ fun SelectableSongRow(
     trailing: (@Composable () -> Unit)? = null,
     plays: Int? = null,
     /** Recibe si se oculta (seleccionando). */
-    quickPlay: (@Composable (hidden: Boolean) -> Unit)? = null,
+    favorite: (@Composable (hidden: Boolean) -> Unit)? = null,
 ) {
     SelectableRow(
         selected = selected,
@@ -143,7 +143,7 @@ fun SelectableSongRow(
             trailing = trailing,
             plays = plays,
             artworkOverlay = { SelectedMark(selected) },
-            quickPlay = quickPlay?.let { { it(selecting) } },
+            favorite = favorite?.let { { it(selecting) } },
         )
     }
 }

@@ -55,7 +55,9 @@
     <!-- Reproductor -->
     <string name="player_play">Reproducir</string>
     <string name="player_pause">Pausar</string>
-    <string name="player_play_mini">Reproducir en el mini-reproductor</string>
+    <string name="favorite_add">Añadir a favoritos</string>
+    <string name="favorite_remove">Quitar de favoritos</string>
+    <string name="favorite_remove_sure">¿Eliminar de favoritos?</string>
     <string name="player_previous">Canción anterior</string>
     <string name="player_next">Canción siguiente</string>
     <string name="player_repeat">Repetir canción</string>

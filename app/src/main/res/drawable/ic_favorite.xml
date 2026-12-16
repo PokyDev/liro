@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Corazón marcado: el mismo trazo que ic_favorite_border, relleno, para que el fundido entre los dos no se mueva. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF000000" android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,20.2 C12,20.2 3,14.9 3,8.9 C3,6.2 5.1,4.1 7.7,4.1 C9.5,4.1 11.1,5.1 12,6.6 C12.9,5.1 14.5,4.1 16.3,4.1 C18.9,4.1 21,6.2 21,8.9 C21,14.9 12,20.2 12,20.2 Z" />
+</vector>

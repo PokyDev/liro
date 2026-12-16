@@ -59,7 +59,7 @@ fun ListeningSections(
     /** Marcadas para descargar (por URL): la misma canción en las dos secciones es una sola marca. */
     selected: Map<String, Song> = emptyMap(),
     onToggleSelected: (Song) -> Unit = {},
-    quickPlay: (@Composable (Song, List<Song>?, hidden: Boolean) -> Unit)? = null,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     val recent = home.recent.orEmpty()
     val favorites = home.favorites ?: ListeningFavorites()
@@ -77,7 +77,7 @@ fun ListeningSections(
                     selecting = selected.isNotEmpty(),
                     onToggle = { onToggleSelected(song) },
                     onClick = { onSongClick(song, recent) },
-                    quickPlay = quickPlay?.let { { hidden -> it(song, recent, hidden) } },
+                    favorite = favorite?.let { { hidden -> it(song, hidden) } },
                     modifier = Modifier.animateItem(),
                 )
             }
@@ -93,8 +93,8 @@ fun ListeningSections(
                     onClick = { onSongClick(song, top) },
                     plays = plays,
                     // El puesto va justo antes del botón; sin botón, al final de la fila.
-                    quickPlay = quickPlay?.let { { hidden -> Rank(index + 1); it(song, top, hidden) } },
-                    trailing = if (quickPlay == null) ({ Rank(index + 1) }) else null,
+                    favorite = favorite?.let { { hidden -> Rank(index + 1); it(song, hidden) } },
+                    trailing = if (favorite == null) ({ Rank(index + 1) }) else null,
                     modifier = Modifier.animateItem(),
                 )
             }

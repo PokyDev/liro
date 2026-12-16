@@ -163,7 +163,7 @@ fun LibraryScreen(
     /** Lo comparte con el header: la ← también es un sitio donde soltar. */
     drag: LibraryDragState = remember { LibraryDragState() },
     /** Botón de reproducir sin abrir el detalle: la canción y si se oculta (seleccionando). */
-    quickPlay: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     if (state.songs == null) return // Room responde enseguida: sin parpadeo de vacío al abrir
     val colors = MaterialTheme.colorScheme
@@ -401,7 +401,7 @@ fun LibraryScreen(
                                             onClick = { if (state.isSelecting) onToggleSelected(song) else onSongClick(song) },
                                             artworkOverlay = { SelectedMark(selected, colors.primaryContainer, colors.onPrimaryContainer) },
                                             edgePadding = EdgePadding,
-                                            quickPlay = quickPlay?.let { { it(song, state.isSelecting) } },
+                                            favorite = favorite?.let { { it(song, state.isSelecting) } },
                                         )
                                     }
                                 }

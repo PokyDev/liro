@@ -68,7 +68,7 @@ fun SearchScreen(
     onListSongClick: (Song, List<Song>) -> Unit = { song, _ -> onSongClick(song) },
     onToggleSelected: (Song) -> Unit = {},
     /** Botón de reproducir sin abrir el detalle: la canción, su sección como cola (null = los resultados) y si se oculta. */
-    quickPlay: (@Composable (Song, List<Song>?, hidden: Boolean) -> Unit)? = null,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     // La clave decide cuándo hay fundido: entre estados distintos, no en cada lista nueva. Sin búsqueda, también
     // entre esqueleto, secciones y bienvenida.
@@ -82,7 +82,7 @@ fun SearchScreen(
         when (val results = target.results) {
             SearchResults.Idle -> when (target.home.phase()) {
                 HomePhase.READING -> Unit // Room responde en milisegundos: sin nada que mostrar aún
-                HomePhase.SECTIONS -> ListeningSections(target.home, onListSongClick, selected = target.selected, onToggleSelected = onToggleSelected, quickPlay = quickPlay)
+                HomePhase.SECTIONS -> ListeningSections(target.home, onListSongClick, selected = target.selected, onToggleSelected = onToggleSelected, favorite = favorite)
                 HomePhase.WELCOME -> EmptyState(
                     illustration = R.drawable.ic_empty_search,
                     title = stringResource(R.string.search_empty_title),
@@ -102,7 +102,7 @@ fun SearchScreen(
                         selecting = target.isSelecting,
                         onToggle = { onToggleSelected(song) },
                         onClick = { onSongClick(song) },
-                        quickPlay = quickPlay?.let { { hidden -> it(song, null, hidden) } },
+                        favorite = favorite?.let { { hidden -> it(song, hidden) } },
                     )
                 }
             }
