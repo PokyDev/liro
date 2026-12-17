@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
@@ -75,6 +76,7 @@ import com.liro.ui.components.LocalNowPlaying
 import com.liro.ui.components.NowPlaying
 import com.liro.ui.components.MiniPlayer
 import com.liro.ui.components.FavoriteButton
+import com.liro.ui.components.FavoriteIconSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.layout.onSizeChanged
@@ -187,10 +189,11 @@ fun LiroNavHost(
         focusManager.clearFocus()
     }
     // El corazón de la fila. Lee su estado por fila: marcar una canción recompone solo su botón, no las listas.
-    val favorite: @Composable (Song, Boolean) -> Unit = { song, hidden ->
+    val heart: @Composable (Song, Boolean, Dp) -> Unit = { song, hidden, iconSize ->
         val isFavorite by remember(song.url) { derivedStateOf { song.url in favoritesState.value.urls } }
-        FavoriteButton(favorite = isFavorite, hidden = hidden, onClick = { favoritesViewModel.onFavoriteClick(song) })
+        FavoriteButton(favorite = isFavorite, hidden = hidden, iconSize = iconSize, onClick = { favoritesViewModel.onFavoriteClick(song) })
     }
+    val favorite: @Composable (Song, Boolean) -> Unit = { song, hidden -> heart(song, hidden, FavoriteIconSize) }
     val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
         playSong(song, source, list)
         scope.launch {
@@ -363,6 +366,7 @@ fun LiroNavHost(
                         onToggleSelected = homeViewModel::onToggleSelected,
                         onRetry = homeViewModel::onRetry,
                         onRefresh = homeViewModel::onRefresh,
+                        favorite = favorite,
                     )
                     Tab.SEARCH -> SearchScreen(
                         state = search,
@@ -566,6 +570,8 @@ fun LiroNavHost(
                 downloadArmed = playingSong != null && library.armedUrl == playingSong?.url,
                 onDownloadClick = { playingSong?.let(libraryViewModel::onDownloadClick) },
                 onCancelDownload = { playingSong?.let(libraryViewModel::onCancelDownload) },
+                favorite = favorite,
+                songFavorite = { heart(it, false, PLAYER_FAVORITE_ICON) },
                 modifier = Modifier.draggable(
                     state = detailDrag,
                     orientation = Orientation.Vertical,
@@ -590,6 +596,7 @@ private const val SONG_LOAD_TIMEOUT_MS = 500L
 private val SHEET_DISMISS_VELOCITY = 1000.dp
 private const val SCRIM_ALPHA = 0.32f
 private const val OPEN_FRACTION = 0.25f // deslizando el mini-player hacia arriba, pasado esto el detalle se abre
+private val PLAYER_FAVORITE_ICON = 28.dp // a la escala del título del detalle
 
 /** Opacidad del detalle (y la inversa, la del mini-player): se cruzan en el primer 30 % del recorrido. */
 private fun crossfade(p: Float) = (p / 0.3f).coerceIn(0f, 1f)

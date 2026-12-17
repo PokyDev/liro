@@ -105,6 +105,10 @@ fun PlayerRoute(
     downloadArmed: Boolean,
     onDownloadClick: () -> Unit,
     onCancelDownload: () -> Unit,
+    /** El corazón de las filas del mix; recibe si se oculta. */
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
+    /** El corazón grande, junto al título. */
+    songFavorite: (@Composable (Song) -> Unit)? = null,
     /** Lleva el arrastre vertical: funciona desde cualquier punto de la pantalla. */
     modifier: Modifier = Modifier,
 ) {
@@ -137,6 +141,8 @@ fun PlayerRoute(
         onRetry = viewModel::onRetry,
         onToggleMiniCompact = viewModel::onToggleMiniCompact,
         onClose = viewModel::onClose,
+        favorite = favorite,
+        songFavorite = songFavorite,
         modifier = modifier,
     )
 }
@@ -175,6 +181,8 @@ fun PlayerScreen(
     onToggleMiniCompact: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
+    songFavorite: (@Composable (Song) -> Unit)? = null,
 ) {
     val song = state.song ?: return
     // Hacia dónde se desplaza la canción entrante: Siguiente sube desde abajo, Anterior baja desde arriba.
@@ -325,6 +333,7 @@ fun PlayerScreen(
                                 song = shown,
                                 details = if (shown.url == song.url) state.details else DetailsState.Loading,
                                 statsAlpha = { 1f - mix().coerceIn(0f, 1f) },
+                                favorite = songFavorite,
                                 // Con la portada a todo el ancho, título y artista bajan sobre su borde inferior.
                                 modifier = Modifier.graphicsLayer {
                                     val m = mix().coerceIn(0f, 1f)
@@ -444,6 +453,7 @@ fun PlayerScreen(
             nestedScroll = mixNestedScroll,
             onOpen = { onMixAnchor(2) },
             onSongClick = onMixSongClick,
+            favorite = favorite,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = with(density) { miniHeight.toDp() })
@@ -522,24 +532,39 @@ private fun Modifier.fadePlaced(alpha: () -> Float) = layout { measurable, const
 }
 
 @Composable
-private fun SongInfo(song: Song, details: DetailsState, statsAlpha: () -> Float, modifier: Modifier = Modifier) {
+private fun SongInfo(
+    song: Song,
+    details: DetailsState,
+    statsAlpha: () -> Float,
+    modifier: Modifier = Modifier,
+    favorite: (@Composable (Song) -> Unit)? = null,
+) {
     Column(modifier.fillMaxWidth()) {
-        Text(
-            text = song.title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = song.artist,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // El corazón a la derecha de título y artista; viaja con ellos sobre la portada a todo el ancho.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (favorite != null) {
+                Spacer(Modifier.width(8.dp))
+                favorite(song)
+            }
+        }
         Spacer(Modifier.height(12.dp))
         val ready = (details as? DetailsState.Ready)?.details
         val views = ready?.viewCount?.takeIf { it >= 0 } ?: song.viewCount.takeIf { it >= 0 }

@@ -153,6 +153,7 @@ fun MixSheet(
     onOpen: () -> Unit,
     onSongClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     Column(
         // Sin esquinas redondeadas: recta como el mini-player.
@@ -184,7 +185,7 @@ fun MixSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
         }
-        if (showList) MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick)
+        if (showList) MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick, favorite)
     }
 }
 
@@ -196,6 +197,7 @@ private fun MixList(
     open: Boolean,
     nestedScroll: NestedScrollConnection,
     onSongClick: (Int) -> Unit,
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)?,
 ) {
     val listState = rememberLazyListState()
     // Al asomar la lista se ve la que suena (con la anterior arriba).
@@ -208,7 +210,12 @@ private fun MixList(
     ) {
         itemsIndexed(mix) { index, song ->
             // Por posición: si la misma canción aparece dos veces, solo se resalta la que suena.
-            SongItem(song = song, onClick = { onSongClick(index) }, current = index == mixIndex)
+            SongItem(
+                song = song,
+                onClick = { onSongClick(index) },
+                current = index == mixIndex,
+                favorite = favorite?.let { { it(song, false) } },
+            )
         }
         when {
             loading -> item { SongListPlaceholder(4) }

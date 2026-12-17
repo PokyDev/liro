@@ -20,12 +20,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
 
-private val IconSize = 20.dp
+val FavoriteIconSize = 20.dp
 
 /**
  * Corazón de la fila: contorno en `onSurfaceVariant` sin marcar, relleno en `tertiary` (Mint / Mint oscurecido) marcado.
@@ -33,7 +34,13 @@ private val IconSize = 20.dp
  * [hidden] lo funde sin soltar su hueco (seleccionando o con el 🗑 abierto), para que la fila no se mueva.
  */
 @Composable
-fun FavoriteButton(favorite: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, hidden: Boolean = false) {
+fun FavoriteButton(
+    favorite: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    hidden: Boolean = false,
+    iconSize: Dp = FavoriteIconSize,
+) {
     val alpha by animateFloatAsState(if (hidden) 0f else 1f, tween(200, easing = EaseInOut), label = "favoriteAlpha")
     val colors = MaterialTheme.colorScheme
     val tint by animateColorAsState(if (favorite) colors.tertiary else colors.onSurfaceVariant, tween(200), label = "favoriteTint")
@@ -53,13 +60,13 @@ fun FavoriteButton(favorite: Boolean, onClick: () -> Unit, modifier: Modifier = 
                 contentDescription = if (favorite) null else stringResource(R.string.favorite_add),
                 // El color se anima aparte: con enabled = false el IconButton no debe atenuarlo antes del fundido.
                 tint = tint,
-                modifier = Modifier.size(IconSize).graphicsLayer { this.alpha = 1f - filled },
+                modifier = Modifier.size(iconSize).graphicsLayer { this.alpha = 1f - filled },
             )
             Icon(
                 painterResource(R.drawable.ic_favorite),
                 contentDescription = if (favorite) stringResource(R.string.favorite_remove) else null,
                 tint = tint,
-                modifier = Modifier.size(IconSize).graphicsLayer { this.alpha = filled },
+                modifier = Modifier.size(iconSize).graphicsLayer { this.alpha = filled },
             )
         }
     }

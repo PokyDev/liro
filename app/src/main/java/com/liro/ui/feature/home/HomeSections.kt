@@ -67,6 +67,8 @@ private const val ROWS_PER_PAGE = 4
 class SongRowActions(
     val selected: Map<String, Song>,
     val onToggleSelected: (Song) -> Unit,
+    /** El corazón de favoritas; recibe si se oculta (seleccionando). */
+    val favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
     /** La lista de la sección y la posición tocada: suena desde ahí, en orden. */
     val onPlay: (List<Song>, Int) -> Unit,
 )
@@ -182,6 +184,7 @@ fun SongCarousel(
                         onToggle = { actions.onToggleSelected(song) },
                         onClick = { actions.onPlay(songs, page * ROWS_PER_PAGE + row) },
                         plays = plays[song.url],
+                        favorite = actions.favorite?.let { f -> { hidden -> f(song, hidden) } },
                     )
                 }
                 // Invisibles: conservan el alto de una página llena, también con letra grande.
@@ -374,6 +377,7 @@ private fun PlaylistCard(playlist: CommunityPlaylist, actions: SongRowActions, m
                     selecting = actions.selected.isNotEmpty(),
                     onToggle = { actions.onToggleSelected(song) },
                     onClick = { actions.onPlay(playlist.songs, index) },
+                    favorite = actions.favorite?.let { f -> { hidden -> f(song, hidden) } },
                 )
             }
         }

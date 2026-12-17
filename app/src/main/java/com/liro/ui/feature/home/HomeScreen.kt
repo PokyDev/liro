@@ -48,6 +48,8 @@ fun HomeScreen(
     onRetry: (HomeSection) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    /** El corazón de favoritas de las filas; recibe si se oculta (seleccionando). */
+    favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     val refreshState = rememberPullToRefreshState()
     // Todos los esqueletos laten a la vez.
@@ -79,7 +81,7 @@ fun HomeScreen(
                 return@LazyColumn
             }
             state.order.forEach { section ->
-                val actions = SongRowActions(state.selected, onToggleSelected) { list, index -> onPlay(section, list, index) }
+                val actions = SongRowActions(state.selected, onToggleSelected, favorite) { list, index -> onPlay(section, list, index) }
                 when (section) {
                     HomeSection.FOR_YOU -> forYou(state.forYou, actions, alpha) { onRetry(section) }
                     HomeSection.COMMUNITY -> community(state.community, actions, alpha) { onRetry(section) }
