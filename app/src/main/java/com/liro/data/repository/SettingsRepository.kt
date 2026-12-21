@@ -22,6 +22,13 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
         dataStore.edit { it[SettingsKeys.STORAGE_EXPANDED] = expanded }
     }
 
+    open val favoritesHeroExpanded: Flow<Boolean>
+        get() = dataStore.data.map { it[SettingsKeys.FAVORITES_HERO_EXPANDED] ?: true }
+
+    open suspend fun setFavoritesHeroExpanded(expanded: Boolean) {
+        dataStore.edit { it[SettingsKeys.FAVORITES_HERO_EXPANDED] = expanded }
+    }
+
     open val miniPlayerLayout: Flow<MiniPlayerLayout>
         get() = dataStore.data.map {
             MiniPlayerLayout(compact = it[SettingsKeys.MINI_PLAYER_COMPACT] ?: MiniPlayerLayout().compact)

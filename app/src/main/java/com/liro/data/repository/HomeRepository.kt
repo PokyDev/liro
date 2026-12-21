@@ -23,14 +23,17 @@ import kotlin.random.Random
 open class HomeRepository @Inject constructor(
     private val youtube: YoutubeDataSource,
     private val listening: ListeningRepository,
+    private val favorites: FavoritesRepository,
 ) {
+
+    private suspend fun taste() = Taste(listening.frequent(HISTORY).first(), favorites.songs.first())
 
     /**
      * Canciones del momento para ti: hits de tu país (si no tiene ranking, los mundiales en tu alfabeto) y, intercaladas,
-     * recomendadas por tus favoritas.
+     * recomendadas por tus favoritas (las del corazón y las que más escuchas).
      */
     open suspend fun forYou(): List<Song> = coroutineScope {
-        val taste = Taste(listening.frequent(HISTORY).first())
+        val taste = taste()
         val heard = listening.recent.first().mapTo(mutableSetOf()) { it.key }
         val seeds = taste.favorites.shuffled().take(FOR_YOU_SEEDS)
         val personal = async { mixesOf(seeds) }
@@ -41,7 +44,7 @@ open class HomeRepository @Inject constructor(
 
     /** Playlists de la comunidad de tus artistas (sin historial, de búsquedas generales), con sus canciones. */
     open suspend fun community(): List<CommunityPlaylist> = coroutineScope {
-        val artists = favoriteArtists(listening.frequent(HISTORY).first(), FAVORITE_ARTISTS).map { it.name }
+        val artists = favoriteArtists(listening.frequent(HISTORY).first(), FAVORITE_ARTISTS, favorites.songs.first()).map { it.name }
         val queries = (artists.ifEmpty { DEFAULT_QUERIES }).shuffled().take(PLAYLIST_QUERIES)
         val found = queries.map { q -> async { orEmpty { youtube.searchPlaylists(q) } } }.awaitAll()
         val picked = interleave(found) { it.url }.take(PLAYLIST_CANDIDATES)
@@ -69,7 +72,7 @@ open class HomeRepository @Inject constructor(
         val recent = listening.recent.first()
         if (recent.isEmpty()) return@coroutineScope ListenedMix()
         val frequent = listening.frequent(HISTORY).first()
-        val taste = Taste(frequent)
+        val taste = Taste(frequent, favorites.songs.first())
         val recommended = mixesOf(recent.shuffled().take(MIX_SEEDS))
         val songs = youtube.withHdArtwork(listenedSongs(recent, recommended, taste))
         val plays = frequent.associate { (song, plays) -> song.key to plays }

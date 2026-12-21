@@ -16,19 +16,17 @@
     <string name="home_empty_title">EN SILENCIO</string>
     <string name="home_empty_message">Aquí verás lo último que escuchaste y música para descubrir.</string>
     <string name="search_empty_title">BUSCA TU MÚSICA</string>
-    <string name="search_empty_message">Toca la lupa y escucha algo. Aquí verás lo último que pusiste, lo que más escuchas y tus artistas favoritos.</string>
-    <string name="search_empty_message_typing">Escribe el nombre de una canción o de un artista.</string>
+    <string name="search_empty_message">Escribe arriba el nombre de una canción o de un artista. Aquí verás lo último que pusiste, lo que más escuchas y tus artistas favoritos.</string>
 
     <!-- Buscar -->
-    <string name="search_open">Buscar canciones</string>
-    <string name="search_close">Cerrar búsqueda</string>
     <string name="search_placeholder">Canción o artista</string>
     <string name="search_no_results_title">SIN RESULTADOS</string>
     <string name="search_no_results_message">No encontramos nada para «%1$s». Prueba con otro nombre.</string>
     <string name="search_error_title">SIN CONEXIÓN</string>
     <string name="search_error_message">No pudimos buscar. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="search_clear">Borrar texto</string>
-    <string name="search_recent_action">buscar</string>
+    <string name="search_last_hint">Última búsqueda: %1$s</string>
+    <string name="search_complete">completar</string>
     <string name="search_loading_more">Cargando más canciones</string>
     <string name="search_top_songs">Lo más escuchado</string>
     <string name="search_for_you">Por ti</string>
@@ -156,6 +154,71 @@
         <item quantity="one">Se eliminó %1$d carpeta</item>
         <item quantity="many">Se eliminaron %1$d carpetas</item>
         <item quantity="other">Se eliminaron %1$d carpetas</item>
+    </plurals>
+
+    <!-- Favoritos -->
+    <string name="tab_favorites">Favoritos</string>
+    <string name="favorites_title">Tus favoritas</string>
+    <string name="favorites_empty_title">SIN FAVORITAS</string>
+    <string name="favorites_empty_message">Toca el corazón de cualquier canción para guardarla aquí. Lo que marques también afina Inicio y tus mixes.</string>
+    <string name="playlist_empty_title">LISTA VACÍA</string>
+    <string name="playlist_empty_message">Marca favoritas y añádelas con Añadir a, o arrástralas hasta esta lista.</string>
+    <string name="favorites_play_all">Reproducir %1$s</string>
+    <string name="favorites_shuffle">Aleatorio</string>
+    <string name="favorites_mix">Mix</string>
+    <string name="favorites_mix_description">Mix a partir de una de tus favoritas</string>
+    <!-- "30 canciones · 1 h 52 min". -->
+    <string name="favorites_meta">%1$s · %2$s</string>
+    <string name="duration_hours">%1$d h %2$d min</string>
+    <string name="duration_minutes">%1$d min</string>
+    <!-- Cuántas favoritas suenan sin datos. -->
+    <string name="favorites_offline">%1$d de %2$d sin conexión</string>
+    <string name="favorites_offline_all">Todas listas sin conexión</string>
+    <plurals name="favorites_downloading">
+        <item quantity="one">Descargando %1$d · %2$d %%</item>
+        <item quantity="other">Descargando %1$d · %2$d %%</item>
+    </plurals>
+    <string name="favorites_hero_collapse">Minimizar cabecera</string>
+    <string name="favorites_hero_expand">Expandir cabecera</string>
+    <string name="favorites_queued">En cola para descargar</string>
+    <string name="favorites_downloading_song">Descargando</string>
+    <plurals name="favorites_download_missing">
+        <item quantity="one">Descargar %1$d</item>
+        <item quantity="many">Descargar %1$d</item>
+        <item quantity="other">Descargar %1$d</item>
+    </plurals>
+    <string name="downloaded">Descargada</string>
+    <string name="favorites_playlists">Listas</string>
+    <string name="favorites_songs">Canciones</string>
+    <string name="playlist_create_open">Nueva lista</string>
+    <string name="playlist_name_hint">Nombre de la lista</string>
+    <string name="playlist_name_taken">Ya tienes una lista con ese nombre</string>
+    <string name="playlist_created">Lista %1$s creada</string>
+    <string name="add_to">Añadir a</string>
+    <string name="favorites_remove_selected">Quitar de favoritas</string>
+    <string name="playlist_remove_selected">Quitar de la lista</string>
+    <string name="playlist_move_up">Subir</string>
+    <string name="playlist_move_down">Bajar</string>
+    <plurals name="songs_added">
+        <item quantity="one">Se añadió %1$d canción a %2$s</item>
+        <item quantity="many">Se añadieron %1$d canciones a %2$s</item>
+        <item quantity="other">Se añadieron %1$d canciones a %2$s</item>
+    </plurals>
+    <string name="songs_added_none">Ya estaban en %1$s</string>
+    <plurals name="favorites_removed">
+        <item quantity="one">Se quitó %1$d canción de favoritas</item>
+        <item quantity="many">Se quitaron %1$d canciones de favoritas</item>
+        <item quantity="other">Se quitaron %1$d canciones de favoritas</item>
+    </plurals>
+    <plurals name="playlist_removed_songs">
+        <item quantity="one">Se quitó %1$d canción de %2$s</item>
+        <item quantity="many">Se quitaron %1$d canciones de %2$s</item>
+        <item quantity="other">Se quitaron %1$d canciones de %2$s</item>
+    </plurals>
+    <plurals name="playlists_deleted">
+        <item quantity="one">Se eliminó %1$d lista</item>
+        <item quantity="many">Se eliminaron %1$d listas</item>
+        <item quantity="other">Se eliminaron %1$d listas</item>
     </plurals>
 
     <string name="settings">Ajustes</string>

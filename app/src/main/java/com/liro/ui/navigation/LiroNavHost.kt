@@ -84,12 +84,15 @@ import com.liro.ui.components.SpotlightNavigationBar
 import com.liro.ui.components.SuccessSheet
 import com.liro.ui.components.highlighted
 import com.liro.ui.components.SuccessKind
-import com.liro.ui.components.CreateFolderButton
+import com.liro.ui.components.CreateNameButton
+import com.liro.ui.components.DragDropState
 import com.liro.ui.feature.home.HomeScreen
 import com.liro.ui.feature.home.HomeViewModel
 import com.liro.ui.components.ConfirmTone
 import com.liro.ui.components.SelectionSheet
 import com.liro.ui.feature.library.LibraryDragState
+import com.liro.ui.feature.favorites.FavoritesNotice
+import com.liro.ui.feature.favorites.FavoritesScreen
 import com.liro.ui.feature.favorites.FavoritesViewModel
 import com.liro.ui.feature.library.LibraryNotice
 import com.liro.ui.feature.library.LibraryScreen
@@ -112,6 +115,7 @@ enum class Tab(@DrawableRes val icon: Int, @StringRes val label: Int) {
     HOME(R.drawable.ic_nav_home, R.string.tab_home),
     SEARCH(R.drawable.ic_nav_search, R.string.tab_search),
     LIBRARY(R.drawable.ic_nav_library, R.string.tab_library),
+    FAVORITES(R.drawable.ic_nav_favorites, R.string.tab_favorites),
 }
 
 /**
@@ -151,11 +155,15 @@ fun LiroNavHost(
     val favoritesViewModel: FavoritesViewModel = hiltViewModel()
     // Sin `by`: cada corazón lee su canción; marcar una no recompone las listas.
     val favoritesState = favoritesViewModel.uiState.collectAsStateWithLifecycle()
+    // La pestaña y el header: sin las URLs ni la hoja del corazón, así marcar en otra pestaña no recompone esto (salvo la lista).
+    val favorites by remember { derivedStateOf { favoritesState.value.copy(urls = emptySet(), removing = null) } }
+    val favoritesDrag = remember { DragDropState() }
     val homeViewModel: HomeViewModel = hiltViewModel()
     val home by homeViewModel.uiState.collectAsStateWithLifecycle()
     val onSearchTab = selectedTab == Tab.SEARCH.ordinal
     val onHomeTab = selectedTab == Tab.HOME.ordinal
     val onLibraryTab = selectedTab == Tab.LIBRARY.ordinal
+    val onFavoritesTab = selectedTab == Tab.FAVORITES.ordinal
     // Inicio y Buscar marcan para descargar; la Biblioteca, para mover o eliminar.
     val downloadSelecting = (onHomeTab && home.isSelecting) || (onSearchTab && search.isSelecting)
 
@@ -181,7 +189,7 @@ fun LiroNavHost(
         if (source == Tab.SEARCH && list == null) searchViewModel.onSaveSearch()
         when (source) {
             Tab.LIBRARY -> playerViewModel.load(song, library.songsIn(library.currentFolderId))
-            Tab.HOME -> playerViewModel.load(song, list.orEmpty(), keepOrder = true)
+            Tab.HOME, Tab.FAVORITES -> playerViewModel.load(song, list.orEmpty(), keepOrder = true)
             Tab.SEARCH -> playerViewModel.load(song)
         }
         // El mini-player vive sobre la barra, que el teclado tapa.
@@ -204,11 +212,15 @@ fun LiroNavHost(
         }
     }
 
-    // Al salir de Buscar se cierra su campo (lo buscado se conserva); al salir de Inicio o Biblioteca, su selección.
+    // Al salir de una pestaña se suelta su selección; de Buscar, también el foco de la barra (lo buscado se conserva).
     LaunchedEffect(selectedTab) {
-        if (!onSearchTab) searchViewModel.onLeaveTab()
+        if (!onSearchTab) {
+            searchViewModel.onLeaveTab()
+            focusManager.clearFocus()
+        }
         if (!onHomeTab) homeViewModel.onClearSelection()
         if (selectedTab != Tab.LIBRARY.ordinal) libraryViewModel.onClearSelection()
+        if (!onFavoritesTab) favoritesViewModel.onClearSelection()
     }
     // Convención de Material: Back desde otra pestaña vuelve a Inicio; desde Inicio sale de la app.
     // El último BackHandler registrado gana: primero lo que está más arriba en pantalla.
@@ -217,11 +229,11 @@ fun LiroNavHost(
     BackHandler(enabled = selectedTab == Tab.LIBRARY.ordinal && library.currentFolderId != Folder.ROOT && !showSettings) {
         libraryViewModel.onFolderBack()
     }
-    BackHandler(enabled = onSearchTab && search.isSearchOpen) { searchViewModel.onCloseSearch() }
-    // Antes que cerrar el campo: Back primero suelta lo marcado.
+    BackHandler(enabled = onFavoritesTab && favorites.currentPlaylist != null && !showSettings) { favoritesViewModel.onPlaylistBack() }
     BackHandler(enabled = onSearchTab && search.isSelecting && !showSettings) { searchViewModel.onClearSelection() }
     BackHandler(enabled = onHomeTab && home.isSelecting && !showSettings) { homeViewModel.onClearSelection() }
     BackHandler(enabled = library.isSelecting && !showSettings) { libraryViewModel.onClearSelection() }
+    BackHandler(enabled = onFavoritesTab && favorites.isSelecting && !showSettings) { favoritesViewModel.onClearSelection() }
     BackHandler(enabled = showSettings) { showSettings = false }
     // Back en el detalle lo minimiza: la música sigue en el mini-player.
     BackHandler(enabled = showPlayer) { showPlayer = false }
@@ -272,11 +284,12 @@ fun LiroNavHost(
             // Con algo marcado, tocar fuera solo suelta la selección (como Back).
             modifier = Modifier.dismissOnTap(
                 state = dismissOnTap,
-                enabled = ((onLibraryTab && library.isSelecting) || downloadSelecting) && !showSettings && !showPlayer,
+                enabled = ((onLibraryTab && library.isSelecting) || (onFavoritesTab && favorites.isSelecting) || downloadSelecting) && !showSettings && !showPlayer,
             ) {
                 when {
                     onSearchTab -> searchViewModel.onClearSelection()
                     onHomeTab -> homeViewModel.onClearSelection()
+                    onFavoritesTab -> favoritesViewModel.onClearSelection()
                     else -> libraryViewModel.onClearSelection()
                 }
             },
@@ -288,20 +301,26 @@ fun LiroNavHost(
                         darkTheme = darkTheme,
                         onSettingsClick = { showSettings = true },
                         onToggleTheme = onToggleTheme,
-                        showSearchButton = onSearchTab,
-                        isSearchOpen = search.isSearchOpen,
-                        query = search.query,
-                        onOpenSearch = searchViewModel::onOpenSearch,
-                        onQueryChange = searchViewModel::onQueryChange,
-                        onCloseSearch = searchViewModel::onCloseSearch,
-                        onSearchSubmit = searchViewModel::onSaveSearch,
-                        suggestions = search.suggestions,
-                        onSuggestionClick = searchViewModel::onQueryChange,
-                        // Biblioteca: lo marcado se mueve o se elimina. Inicio y Buscar: se descarga.
-                        showSelectionMenu = (onLibraryTab && library.isSelecting) || downloadSelecting,
-                        selectionAction = stringResource(if (onLibraryTab) R.string.delete else R.string.download),
-                        selectionTone = if (onLibraryTab) ConfirmTone.Danger else ConfirmTone.Brand,
-                        selectionArmed = if (onLibraryTab) library.deleteArmed else library.downloadSelectedArmed,
+                        // Biblioteca: lo marcado se mueve o se elimina. Favoritos: se añade a una lista o se quita.
+                        // Inicio y Buscar: se descarga.
+                        showSelectionMenu = (onLibraryTab && library.isSelecting) || (onFavoritesTab && favorites.isSelecting) || downloadSelecting,
+                        selectionAction = stringResource(
+                            when {
+                                onLibraryTab -> R.string.delete
+                                onFavoritesTab -> when {
+                                    favorites.selectedPlaylistIds.isNotEmpty() -> R.string.delete
+                                    favorites.currentPlaylist != null -> R.string.playlist_remove_selected
+                                    else -> R.string.favorites_remove_selected
+                                }
+                                else -> R.string.download
+                            },
+                        ),
+                        selectionTone = if (onLibraryTab || onFavoritesTab) ConfirmTone.Danger else ConfirmTone.Brand,
+                        selectionArmed = when {
+                            onLibraryTab -> library.deleteArmed
+                            onFavoritesTab -> favorites.removeArmed
+                            else -> library.downloadSelectedArmed
+                        },
                         onSelectionAction = {
                             when {
                                 onSearchTab -> if (libraryViewModel.onDownloadSelectedClick(search.selected.values)) {
@@ -310,26 +329,59 @@ fun LiroNavHost(
                                 onHomeTab -> if (libraryViewModel.onDownloadSelectedClick(home.selected.values)) {
                                     homeViewModel.onClearSelection()
                                 }
+                                onFavoritesTab -> favoritesViewModel.onRemoveSelectedClick()
                                 else -> libraryViewModel.onDeleteSelectedClick()
                             }
                         },
-                        moveTargets = if (onLibraryTab) library.moveTargets else emptyList(),
-                        onMoveTo = libraryViewModel::onMoveSelected,
-                        folderTitle = library.currentFolder?.name?.takeIf { selectedTab == Tab.LIBRARY.ordinal },
-                        onFolderBack = libraryViewModel::onFolderBack,
-                        folderBackModifier = Modifier.onGloballyPositioned { libraryDrag.backBounds = it.boundsInRoot() },
-                        folderBackProgress = { libraryDrag.backProgress.value },
-                        showCreateFolder = selectedTab == Tab.LIBRARY.ordinal,
+                        moveTargets = when {
+                            onLibraryTab -> library.moveTargets
+                            onFavoritesTab -> favorites.addTargets
+                            else -> emptyList()
+                        },
+                        onMoveTo = { if (onFavoritesTab) favoritesViewModel.onAddSelected(it) else libraryViewModel.onMoveSelected(it) },
+                        moveTitle = if (onFavoritesTab) stringResource(R.string.add_to) else null,
+                        moveTargetIcon = if (onFavoritesTab) R.drawable.ic_playlist else R.drawable.ic_folder,
+                        folderTitle = when {
+                            onLibraryTab -> library.currentFolder?.name
+                            onFavoritesTab -> favorites.currentPlaylist?.name
+                            else -> null
+                        },
+                        onFolderBack = { if (onFavoritesTab) favoritesViewModel.onPlaylistBack() else libraryViewModel.onFolderBack() },
+                        // Solo la ← de la Biblioteca es un sitio donde soltar.
+                        folderBackModifier = Modifier.onGloballyPositioned { if (onLibraryTab) libraryDrag.backBounds = it.boundsInRoot() },
+                        folderBackProgress = { if (onLibraryTab) libraryDrag.backProgress.value else 0f },
+                        // Las listas no se anidan: "Nueva lista" solo fuera de una.
+                        showCreateFolder = onLibraryTab || (onFavoritesTab && favorites.currentPlaylist == null),
                         createFolderMenu = {
-                            CreateFolderButton(
-                                name = library.folderName,
-                                nameTaken = library.folderNameTaken,
-                                canCreate = library.canCreateFolder,
-                                armed = library.createArmed,
-                                onNameChange = libraryViewModel::onFolderNameChange,
-                                onCreateClick = libraryViewModel::onCreateFolderClick,
-                                onDismiss = libraryViewModel::onCreateMenuDismiss,
-                            )
+                            if (onFavoritesTab) {
+                                CreateNameButton(
+                                    icon = R.drawable.ic_create_playlist,
+                                    title = stringResource(R.string.playlist_create_open),
+                                    hint = stringResource(R.string.playlist_name_hint),
+                                    takenMessage = stringResource(R.string.playlist_name_taken),
+                                    name = favorites.playlistName,
+                                    nameTaken = favorites.playlistNameTaken,
+                                    canCreate = favorites.canCreatePlaylist,
+                                    armed = favorites.createArmed,
+                                    onNameChange = favoritesViewModel::onPlaylistNameChange,
+                                    onCreateClick = favoritesViewModel::onCreatePlaylistClick,
+                                    onDismiss = favoritesViewModel::onCreateMenuDismiss,
+                                )
+                            } else {
+                                CreateNameButton(
+                                    icon = R.drawable.ic_create_folder,
+                                    title = stringResource(R.string.folder_create_open),
+                                    hint = stringResource(R.string.folder_name_hint),
+                                    takenMessage = stringResource(R.string.folder_name_taken),
+                                    name = library.folderName,
+                                    nameTaken = library.folderNameTaken,
+                                    canCreate = library.canCreateFolder,
+                                    armed = library.createArmed,
+                                    onNameChange = libraryViewModel::onFolderNameChange,
+                                    onCreateClick = libraryViewModel::onCreateFolderClick,
+                                    onDismiss = libraryViewModel::onCreateMenuDismiss,
+                                )
+                            }
                         },
                     )
                 }
@@ -376,6 +428,8 @@ fun LiroNavHost(
                         onLoadMore = searchViewModel::onLoadMore,
                         onToggleSelected = searchViewModel::onToggleSelected,
                         favorite = favorite,
+                        onQueryChange = searchViewModel::onQueryChange,
+                        onSearchSubmit = searchViewModel::onSaveSearch,
                     )
                     Tab.LIBRARY -> LibraryScreen(
                         state = library,
@@ -390,6 +444,28 @@ fun LiroNavHost(
                         onDragUp = libraryViewModel::onDragUp,
                         onRefresh = libraryViewModel::onRefresh,
                         drag = libraryDrag,
+                        favorite = favorite,
+                    )
+                    Tab.FAVORITES -> FavoritesScreen(
+                        state = favorites,
+                        downloads = library.downloads,
+                        downloaded = library.songs,
+                        downloadArmed = library.downloadSelectedArmed,
+                        onPlay = { list, index -> openSong(list[index], Tab.FAVORITES, list.drop(index)) },
+                        // El mix de YouTube de una de ellas; Taste intercala y adelanta las demás favoritas.
+                        onMix = { list -> list.randomOrNull()?.let { openSong(it, Tab.FAVORITES, listOf(it)) } },
+                        onDownloadMissing = { libraryViewModel.onDownloadSelectedClick(it) },
+                        onToggleSelected = favoritesViewModel::onToggleSelected,
+                        onTogglePlaylistSelected = favoritesViewModel::onTogglePlaylistSelected,
+                        onOpenPlaylist = favoritesViewModel::onOpenPlaylist,
+                        onStartDrag = favoritesViewModel::onStartDrag,
+                        onAddSelected = favoritesViewModel::onAddSelected,
+                        onReorder = favoritesViewModel::onReorder,
+                        onMoveBy = favoritesViewModel::onMoveBy,
+                        onClearSelection = favoritesViewModel::onClearSelection,
+                        onRefresh = favoritesViewModel::onRefresh,
+                        onToggleHero = favoritesViewModel::onToggleHero,
+                        drag = favoritesDrag,
                         favorite = favorite,
                     )
                 }
@@ -447,6 +523,33 @@ fun LiroNavHost(
                         else -> SuccessKind.Deleted
                     },
                     onDismiss = libraryViewModel::onNoticeShown,
+                )
+                val favoritesNotice = favorites.notice
+                SuccessSheet(
+                    message = when (favoritesNotice) {
+                        is FavoritesNotice.Removed -> AnnotatedString(
+                            pluralStringResource(R.plurals.favorites_removed, favoritesNotice.count, favoritesNotice.count),
+                        )
+                        is FavoritesNotice.PlaylistsDeleted -> AnnotatedString(
+                            pluralStringResource(R.plurals.playlists_deleted, favoritesNotice.count, favoritesNotice.count),
+                        )
+                        is FavoritesNotice.PlaylistCreated -> highlighted(stringResource(R.string.playlist_created, "\u0000"), favoritesNotice.name)
+                        is FavoritesNotice.Added -> highlighted(
+                            if (favoritesNotice.count == 0) stringResource(R.string.songs_added_none, "\u0000")
+                            else pluralStringResource(R.plurals.songs_added, favoritesNotice.count, favoritesNotice.count, "\u0000"),
+                            favoritesNotice.playlistName,
+                        )
+                        is FavoritesNotice.RemovedFromPlaylist -> highlighted(
+                            pluralStringResource(R.plurals.playlist_removed_songs, favoritesNotice.count, favoritesNotice.count, "\u0000"),
+                            favoritesNotice.playlistName,
+                        )
+                        null -> null
+                    },
+                    kind = when (favoritesNotice) {
+                        is FavoritesNotice.PlaylistCreated, is FavoritesNotice.Added -> SuccessKind.Playlist
+                        else -> SuccessKind.Deleted
+                    },
+                    onDismiss = favoritesViewModel::onNoticeShown,
                 )
             }
             // Después del aviso: como antes, este sube por detrás del mini-player. Dentro del contenido para seguir bajo

@@ -8,11 +8,17 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Canciones favoritas (el corazón de las filas). Por ahora solo se marcan; la vista de favoritas llegará después. */
+/**
+ * Canciones favoritas (el corazón de las filas). Se listan en la pestaña Favoritos y cuentan como gusto del usuario
+ * en Inicio y en los mixes ([Taste]).
+ */
 @Singleton
 open class FavoritesRepository @Inject constructor(private val dao: FavoriteDao) {
 
     open val favoriteUrls: Flow<Set<String>> get() = dao.urls().map { it.toSet() }
+
+    /** La más reciente primero. Con sus URLs de página y portadas remotas: se ven aunque no estén descargadas. */
+    open val songs: Flow<List<Song>> get() = dao.songs().map { list -> list.map { it.toSong() } }
 
     /** Guarda [Song.thumbnailUrl] y [Song.artworkUrl], nunca la portada descargada (se borra con la canción). */
     open suspend fun add(song: Song) = dao.insert(
@@ -27,5 +33,12 @@ open class FavoritesRepository @Inject constructor(private val dao: FavoriteDao)
         ),
     )
 
-    open suspend fun remove(url: String) = dao.delete(url)
+    open suspend fun remove(url: String) = remove(setOf(url))
+
+    /** Las quita también de todas sus listas. */
+    open suspend fun remove(urls: Set<String>) {
+        if (urls.isNotEmpty()) dao.delete(urls)
+    }
 }
+
+internal fun FavoriteEntity.toSong() = Song(url, title, artist, durationSeconds, thumbnailUrl, artworkUrl = artworkUrl)

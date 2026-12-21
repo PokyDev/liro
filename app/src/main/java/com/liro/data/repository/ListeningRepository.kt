@@ -56,10 +56,12 @@ open class ListeningRepository @Inject constructor(private val dao: PlayDao) {
 }
 
 /**
- * Los artistas con más escuchas en [frequent] (ordenado de más a menos escuchada), sin distinguir mayúsculas.
+ * Los artistas con más escuchas en [frequent] (ordenado de más a menos escuchada), sin distinguir mayúsculas; cada
+ * favorita de [hearted] suma como unas escuchas ([withHearted]).
  * Nombre e imagen salen de su canción más escuchada; a igualdad, va antes el que aparece antes.
  */
-internal fun favoriteArtists(frequent: List<Pair<Song, Int>>, limit: Int): List<Artist> = frequent
+internal fun favoriteArtists(frequent: List<Pair<Song, Int>>, limit: Int, hearted: List<Song> = emptyList()): List<Artist> =
+    withHearted(frequent, hearted)
     .groupBy { it.first.artist.lowercase() }
     .values
     .map { songs ->

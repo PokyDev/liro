@@ -58,6 +58,8 @@ fun SelectableRow(
     modifier: Modifier = Modifier,
     /** Se está arrastrando esta fila: se atenúa (leído solo al dibujar). */
     dimmed: () -> Boolean = { false },
+    /** Más acciones de TalkBack además de "Seleccionar" (p. ej. "Subir" y "Bajar" en una lista). */
+    actions: List<CustomAccessibilityAction> = emptyList(),
     content: @Composable () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -67,7 +69,7 @@ fun SelectableRow(
     Box(
         modifier
             .then(if (selecting) Modifier.keepOnTap() else Modifier)
-            .semantics { customActions = listOf(CustomAccessibilityAction(selectLabel) { onToggle(); true }) }
+            .semantics { customActions = listOf(CustomAccessibilityAction(selectLabel) { onToggle(); true }) + actions }
             .onGloballyPositioned { coordinates = it }
             .pointerInput(Unit) {
                 awaitEachGesture {

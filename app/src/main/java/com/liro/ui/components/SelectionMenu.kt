@@ -58,11 +58,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.annotation.DrawableRes
 import com.liro.R
 import com.liro.ui.theme.LiroTheme
 import kotlinx.coroutines.launch
 
-/** ⋮ del modo selección (Biblioteca y Buscar): late como la lupa para que se note y abre [SelectionSheet]. */
+/** ⋮ del modo selección (Biblioteca y Buscar): late para que se note y abre [SelectionSheet]. */
 @Composable
 fun SelectionMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     IconButton(onClick = onClick, modifier = modifier.keepOnTap()) {
@@ -93,6 +94,10 @@ fun SelectionSheet(
     moveTargets: List<MoveTarget> = emptyList(),
     onMoveTo: (Long) -> Unit = {},
     armedLabel: String = stringResource(R.string.delete_sure),
+    /** Título de la sección de destinos: "Mover a" (carpetas) o "Añadir a" (listas). */
+    moveTitle: String = stringResource(R.string.move_to),
+    /** Icono de los destinos con nombre (la raíz, sin nombre, lleva el de la Biblioteca). */
+    @DrawableRes targetIcon: Int = R.drawable.ic_folder,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var shown by remember { mutableStateOf(false) }
@@ -119,6 +124,8 @@ fun SelectionSheet(
             actionTone = actionTone,
             actionArmed = actionArmed,
             moveTargets = moveTargets,
+            moveTitle = moveTitle,
+            targetIcon = targetIcon,
             onMoveTo = { id ->
                 onMoveTo(id)
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
@@ -142,6 +149,8 @@ private fun SelectionSheetContent(
     armedLabel: String = stringResource(R.string.delete_sure),
     moveTargets: List<MoveTarget> = emptyList(),
     onMoveTo: (Long) -> Unit = {},
+    moveTitle: String = stringResource(R.string.move_to),
+    @DrawableRes targetIcon: Int = R.drawable.ic_folder,
 ) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
         Text(
@@ -154,7 +163,7 @@ private fun SelectionSheetContent(
         )
         if (moveTargets.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            MoveTargets(moveTargets, onMoveTo)
+            MoveTargets(moveTargets, moveTitle, targetIcon, onMoveTo)
         }
         Spacer(Modifier.height(20.dp))
         ConfirmButton(
@@ -172,12 +181,12 @@ private fun SelectionSheetContent(
 /** Destino de "Mover a": [name] null es la raíz de la Biblioteca. [depth] sangra la fila para que se lea el árbol. */
 data class MoveTarget(val id: Long, val name: String?, val depth: Int)
 
-/** "Mover a" y las carpetas posibles, con scroll propio a partir de unas 5 filas para que "Eliminar" siga a la vista. */
+/** "Mover a" (o "Añadir a") y los destinos posibles, con scroll propio a partir de unas 5 filas para que "Eliminar" siga a la vista. */
 @Composable
-private fun MoveTargets(targets: List<MoveTarget>, onMoveTo: (Long) -> Unit) {
+private fun MoveTargets(targets: List<MoveTarget>, title: String, @DrawableRes icon: Int, onMoveTo: (Long) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Text(
-        stringResource(R.string.move_to),
+        title,
         style = MaterialTheme.typography.titleSmall,
         color = colors.onSurfaceVariant,
         modifier = Modifier.semantics { heading() },
@@ -195,7 +204,7 @@ private fun MoveTargets(targets: List<MoveTarget>, onMoveTo: (Long) -> Unit) {
                     .padding(start = 8.dp + 20.dp * target.depth, end = 8.dp),
             ) {
                 Icon(
-                    painterResource(if (target.name == null) R.drawable.ic_nav_library else R.drawable.ic_folder),
+                    painterResource(if (target.name == null) R.drawable.ic_nav_library else icon),
                     contentDescription = null,
                     tint = colors.tertiary,
                     modifier = Modifier.size(24.dp),
@@ -262,7 +271,7 @@ fun ConfirmButton(
             // La píldora queda llena; la cuenta atrás es un velo algo más oscuro que se retira encima.
             // Se lee solo al dibujar: la cuenta atrás no recompone en cada frame.
             .drawBehind {
-                drawRect(fill.copy(alpha = fillAlpha))
+                drawRect(fill.copy(alpha = fill.alpha * fillAlpha)) // multiplica: el gris deshabilitado ya trae su opacidad
                 drawRect(onFill.copy(alpha = 0.14f * fillAlpha), size = Size(size.width * remaining.value, size.height))
             }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

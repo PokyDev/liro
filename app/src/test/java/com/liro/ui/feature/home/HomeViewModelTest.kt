@@ -2,8 +2,10 @@ package com.liro.ui.feature.home
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import com.liro.data.local.db.dao.FavoriteDao
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.remote.youtube.YoutubeDataSource
+import com.liro.data.repository.FavoritesRepository
 import com.liro.data.repository.HomeRepository
 import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
@@ -42,7 +44,7 @@ class HomeViewModelTest {
     }
 
     /** Inicio falso: cada sección responde lo que digan sus variables, o falla con [online] = false. */
-    private inner class FakeHome : HomeRepository(YoutubeDataSource(OkHttpClient()), ListeningRepository(unused<PlayDao>())) {
+    private inner class FakeHome : HomeRepository(YoutubeDataSource(OkHttpClient()), ListeningRepository(unused<PlayDao>()), FavoritesRepository(unused<FavoriteDao>())) {
         var online = true
         var forYou = List(20) { Song("f$it", "F$it", "A", 200) }
         override suspend fun forYou(): List<Song> = if (online) forYou else error("sin red")

@@ -78,16 +78,8 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun onOpenSearch() = _uiState.update { it.copy(isSearchOpen = true) }
-
-    /** La X: todo vuelve a como estaba al entrar. */
-    fun onCloseSearch() {
-        loadMoreJob?.cancel()
-        _uiState.update { SearchUiState(home = it.home, recentSearches = it.recentSearches) }
-    }
-
-    /** Salir de la pestaña recoge el campo y suelta la selección, pero conserva lo buscado para cuando vuelvas. */
-    fun onLeaveTab() = _uiState.update { it.copy(isSearchOpen = false, selected = emptyMap()) }
+    /** Salir de la pestaña suelta la selección; lo buscado se conserva para cuando vuelvas. */
+    fun onLeaveTab() = onClearSelection()
 
     /** Deslizar una fila a la derecha (o tocarla con algo marcado) la marca o desmarca para descargar. */
     fun onToggleSelected(song: Song) = _uiState.update {

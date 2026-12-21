@@ -110,7 +110,9 @@ import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.model.Folder
 import com.liro.model.Song
-import com.liro.ui.components.DragTile
+import com.liro.ui.components.DragBadge
+import com.liro.ui.components.DragDropBox
+import com.liro.ui.components.DragDropState
 import com.liro.ui.components.EmptyState
 import com.liro.ui.components.FolderItem
 import com.liro.ui.components.RefreshIndicator
@@ -124,9 +126,6 @@ import kotlinx.coroutines.launch
 
 /** Margen horizontal de la Biblioteca: tarjeta de almacenamiento y filas alineadas. */
 private val EdgePadding = 16.dp
-
-/** A esta distancia del borde de la lista, arrastrar desplaza la lista. */
-private val AutoScrollEdge = 64.dp
 
 /** Lo que hay que mantener el dedo sobre la ← para subir un nivel arrastrando. */
 private const val BackDwellMs = 600
@@ -174,31 +173,23 @@ fun LibraryScreen(
     val currentOnDragUp by rememberUpdatedState(onDragUp)
     // Carpetas a la vista, en coordenadas de la raíz: dónde se puede soltar.
     val folderBounds = remember { mutableStateMapOf<Long, Rect>() }
-    var listBounds by remember { mutableStateOf(Rect.Zero) }
     var dropZoneBounds by remember { mutableStateOf(Rect.Zero) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var activeList by remember { mutableStateOf<LazyListState?>(null) }
 
-    // Lo que hay bajo el dedo: la ← (subir), la franja de la carpeta abierta o una carpeta (las que se arrastran no
-    // cuentan). Cambiar de destino vibra.
-    fun updateTarget() {
-        val p = drag.position
+    // Lo que hay bajo el dedo: la ← (subir), la franja de la carpeta abierta o una carpeta (las que se arrastran no cuentan).
+    val findTarget: (Offset) -> Long? = { p ->
         val folderId = currentState.currentFolderId
         drag.overBack = folderId != Folder.ROOT && p in drag.backBounds
-        val target = when {
-            drag.overBack || p !in listBounds && p !in dropZoneBounds -> null
+        when {
+            drag.overBack || p !in drag.listBounds && p !in dropZoneBounds -> null
             p in dropZoneBounds -> folderId
             else -> folderBounds.entries.firstOrNull { (id, rect) -> p in rect && id !in currentState.selectedFolderIds }?.key
         }
-        if (target != drag.target && target != null) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-        drag.target = target
     }
     // Lo empieza la fila (pulsación larga); lo sigue la pantalla, que no se desecha si el auto-scroll saca la fila.
     val startDrag: (Offset) -> Unit = remember {
         { position ->
-            drag.position = position
             drag.originFolderId = currentState.currentFolderId
-            drag.active = true // el destino espera al primer movimiento: la fila aún no consta como marcada
+            drag.start(position)
         }
     }
     // Mantener el dedo sobre la ←: el arco se completa y sube un nivel; si sigue ahí, otro más.
@@ -213,51 +204,21 @@ fun LibraryScreen(
             currentOnDragUp()
             drag.backProgress.snapTo(0f)
             withFrameNanos { } // que llegue el estado nuevo antes de mirar si aún hay a dónde subir
-            updateTarget()
-        }
-    }
-    // Cerca del borde de la lista, se desplaza sola (más rápido cuanto más cerca) y el destino se recalcula.
-    LaunchedEffect(drag.active) {
-        if (!drag.active) return@LaunchedEffect
-        val edge = with(density) { AutoScrollEdge.toPx() }
-        val maxStep = with(density) { 12.dp.toPx() }
-        while (true) {
-            withFrameNanos { }
-            val y = drag.position.y
-            val step = when {
-                drag.overBack -> 0f // sobre la ←: se espera a subir, la lista no se mueve
-                y < listBounds.top + edge -> -maxStep * (1f - ((y - listBounds.top) / edge).coerceIn(0f, 1f))
-                y > listBounds.bottom - edge -> maxStep * (1f - ((listBounds.bottom - y) / edge).coerceIn(0f, 1f))
-                else -> 0f
-            }
-            if (step != 0f && activeList?.scrollBy(step) != 0f) updateTarget()
+            drag.updateTarget()
         }
     }
 
-    Box(
-        modifier
-            .fillMaxSize()
-            .onGloballyPositioned { origin = it.positionInRoot() }
-            // Mientras se arrastra, el dedo es de la ficha: antes que la lista (Initial), ni scroll ni toques debajo.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.first()
-                        if (!drag.active) continue
-                        change.consume()
-                        if (change.pressed) {
-                            drag.position = origin + change.position
-                            updateTarget()
-                        } else {
-                            val target = drag.target
-                            drag.active = false
-                            drag.target = null
-                            drag.overBack = false
-                            if (target != null) currentOnMove(target)
-                        }
-                    }
-                }
-            },
+    DragDropBox(
+        state = drag,
+        findTarget = findTarget,
+        onDrop = { target -> if (target != null) currentOnMove(target) },
+        badge = {
+            DragBadge(
+                count = if (state.selectedFolderIds.isNotEmpty()) state.selectedFolderIds.size else state.selectedUrls.size,
+                icon = if (state.selectedFolderIds.isNotEmpty()) R.drawable.ic_folder else R.drawable.ic_nav_library,
+            )
+        },
+        modifier = modifier,
     ) {
         Column(Modifier.fillMaxSize()) {
             state.shownStorage?.let {
@@ -304,13 +265,13 @@ fun LibraryScreen(
                             .togetherWith(slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -shift } + fadeOut(tween(90)))
                     },
                     label = "libraryFolder",
-                    modifier = Modifier.fillMaxSize().onGloballyPositioned { listBounds = it.boundsInRoot() },
+                    modifier = Modifier.fillMaxSize().onGloballyPositioned { drag.listBounds = it.boundsInRoot() },
                 ) { folderId ->
                     // La lista de esa carpeta (no la abierta): la saliente conserva la suya mientras se va.
                     val folders = state.folders.filter { it.parentId == folderId }
                     val songs = state.songsIn(folderId)
                     val listState = rememberLazyListState()
-                    if (folderId == state.currentFolderId) SideEffect { activeList = listState }
+                    if (folderId == state.currentFolderId) SideEffect { drag.list = listState }
                     // Solo opacidad: la primera descarga o el último borrado cambian la vista sin saltos.
                     Crossfade(targetState = songs.isEmpty() && folders.isEmpty(), animationSpec = tween(250), label = "libraryEmpty") { empty ->
                         if (empty) {
@@ -411,33 +372,15 @@ fun LibraryScreen(
                 }
             }
         }
-        // Encima de todo y sin recibir toques: sigue al dedo, un poco por encima para que no lo tape.
-        AnimatedVisibility(
-            visible = drag.active,
-            enter = fadeIn(tween(150)) + scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.6f),
-            exit = fadeOut(tween(200, easing = EaseInOut)) + scaleOut(tween(200), targetScale = 0.6f),
-            modifier = Modifier.graphicsLayer {
-                translationX = drag.position.x - origin.x - size.width / 2
-                translationY = drag.position.y - origin.y - size.height - 24.dp.toPx()
-            },
-        ) {
-            DragBadge(
-                count = if (state.selectedFolderIds.isNotEmpty()) state.selectedFolderIds.size else state.selectedUrls.size,
-                folders = state.selectedFolderIds.isNotEmpty(),
-            )
-        }
     }
 }
 
 /**
- * Lo que se arrastra: dónde está el dedo (en la raíz) y sobre qué se soltaría. Lo crea [com.liro.ui.navigation.LiroNavHost]
+ * El arrastre de la Biblioteca: lo común de [DragDropState] y la ← del header. Lo crea [com.liro.ui.navigation.LiroNavHost]
  * porque la ← vive en el header: allí registra [backBounds] y dibuja [backProgress].
+ * [target] es la carpeta donde se soltaría ([Folder.ROOT] incluida, por la franja).
  */
-class LibraryDragState {
-    var active by mutableStateOf(false)
-    var position by mutableStateOf(Offset.Zero)
-    /** Carpeta donde se soltaría ([Folder.ROOT] incluida, por la franja). null = en ninguna. */
-    var target by mutableStateOf<Long?>(null)
+class LibraryDragState : DragDropState() {
     /** Carpeta en la que empezó: la franja para soltar sale solo en otra. */
     var originFolderId by mutableLongStateOf(Folder.ROOT)
     /** La ← del header, en coordenadas de la raíz. */
@@ -445,7 +388,16 @@ class LibraryDragState {
     var overBack by mutableStateOf(false)
     /** Cuánto lleva el dedo sobre la ← (1 = sube). */
     val backProgress = Animatable(0f)
+
+    // Sobre la ←: se espera a subir, la lista no se mueve.
+    override val holdScroll: Boolean get() = overBack
+
+    override fun end() {
+        super.end()
+        overBack = false
+    }
 }
+
 
 /**
  * Franja para soltar lo arrastrado en la carpeta abierta (tras subir con la ←): borde `tertiary` y, con el dedo
@@ -488,37 +440,6 @@ private fun folderSubtitle(content: FolderContent): String {
     }
 }
 
-/**
- * Ficha que sigue al dedo: la portada genérica de lo que se mueve (nota o carpeta), apilada si son varias, con el
- * número en un círculo Mint (Charcoal encima, 11.6:1 en los dos temas).
- */
-@Composable
-private fun DragBadge(count: Int, folders: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.padding(8.dp)) {
-        if (count > 1) {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .graphicsLayer { rotationZ = -8f; translationX = -6.dp.toPx() }
-                    .shadow(4.dp, RoundedCornerShape(14.dp))
-                    .background(colors.surfaceContainerHigh, RoundedCornerShape(14.dp)),
-            )
-        }
-        DragTile(if (folders) R.drawable.ic_folder else R.drawable.ic_nav_library)
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = 10.dp, y = (-10).dp)
-                .sizeIn(minWidth = 26.dp, minHeight = 26.dp)
-                .background(colors.primaryContainer, CircleShape)
-                .padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("$count", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
-        }
-    }
-}
 
 @Preview(name = "Oscuro · seleccionando", showSystemUi = true)
 @Composable

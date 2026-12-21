@@ -27,7 +27,7 @@ Gratis de verdad y de código abierto (GPL-3.0): sin pagos, sin cuentas, sin bac
 ## Capabilities and Constraints
 
 - MVP: Inicio, Buscar, reproducción en streaming, favoritos, descarga, Biblioteca offline, mini-player y reproductor completo, segundo plano, tema claro/oscuro y aviso de actualización.
-- Fuera del MVP: playlists, letras, ecualizador, cuentas, sincronización e iOS.
+- Fuera del MVP: letras, ecualizador, cuentas, sincronización e iOS.
 - Sin YouTube Data API: la extracción usa NewPipeExtractor. Se guarda el audio original (m4a/opus), sin convertir a MP3.
 - Las URLs de stream caducan: se resuelven justo antes de usarse y nunca se guardan.
 - Interfaz solo en español, sin plan de traducción. Los textos van en `strings.xml`.

@@ -15,6 +15,9 @@ object SettingsKeys {
     /** El contenedor de almacenamiento de la Biblioteca, expandido o minimizado. */
     val STORAGE_EXPANDED = booleanPreferencesKey("storage_card_expanded")
 
+    /** La cabecera de Favoritos, expandida o minimizada. */
+    val FAVORITES_HERO_EXPANDED = booleanPreferencesKey("favorites_hero_expanded")
+
     /** El mini-player, minimizado o no. */
     val MINI_PLAYER_COMPACT = booleanPreferencesKey("mini_player_compact")
 

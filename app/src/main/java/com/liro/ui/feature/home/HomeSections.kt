@@ -55,6 +55,7 @@ import com.liro.R
 import com.liro.model.CommunityPlaylist
 import com.liro.model.Song
 import com.liro.ui.components.Artwork
+import com.liro.ui.components.CoverMosaic
 import com.liro.ui.components.SelectableSongRow
 import com.liro.ui.components.SongItemPlaceholder
 import kotlinx.coroutines.launch
@@ -120,23 +121,6 @@ fun SectionHeader(
         if (action != null) {
             Spacer(Modifier.width(12.dp))
             action()
-        }
-    }
-}
-
-/** ▶ circular Mint con contenido Charcoal (en los dos temas, como el play del reproductor). */
-@Composable
-fun PlayButton(sectionTitle: String, onClick: () -> Unit) {
-    val description = stringResource(R.string.home_play_section, sectionTitle)
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = description },
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_play), contentDescription = null, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -379,21 +363,6 @@ private fun PlaylistCard(playlist: CommunityPlaylist, actions: SongRowActions, m
                     onClick = { actions.onPlay(playlist.songs, index) },
                     favorite = actions.favorite?.let { f -> { hidden -> f(song, hidden) } },
                 )
-            }
-        }
-    }
-}
-
-/** Las portadas en una cuadrícula de 2×2 (con menos de 4, se repiten). */
-@Composable
-private fun CoverMosaic(covers: List<String>, modifier: Modifier = Modifier) {
-    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-        if (covers.isEmpty()) return@Column
-        repeat(2) { row ->
-            Row(Modifier.weight(1f)) {
-                repeat(2) { column ->
-                    Artwork(covers[(row * 2 + column) % covers.size], Modifier.weight(1f).fillMaxSize())
-                }
             }
         }
     }

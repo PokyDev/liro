@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aleatorio: dos flechas que se cruzan. Trazo de 2 con extremos redondeados, como el resto de iconos. Lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,7 H6.5 C9,7 10.5,8.5 12,12 C13.5,15.5 15,17 17.5,17 H21 M18,14 L21,17 L18,20" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,17 H6.5 C8,17 9,16.5 9.8,15.5 M14.2,8.5 C15,7.5 16,7 17.5,7 H21 M18,4 L21,7 L18,10" />
+</vector>

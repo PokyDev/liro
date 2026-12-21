@@ -53,6 +53,7 @@ enum class SuccessKind(@DrawableRes val icon: Int, val brand: Boolean) {
     Deleted(R.drawable.ic_delete, brand = false),
     Folder(R.drawable.ic_folder, brand = true),
     Download(R.drawable.ic_download, brand = true),
+    Playlist(R.drawable.ic_playlist, brand = true),
 }
 
 /**

@@ -4,8 +4,6 @@ import com.liro.model.ListeningFavorites
 import com.liro.model.Song
 
 data class SearchUiState(
-    /** El campo de búsqueda ocupa el header. */
-    val isSearchOpen: Boolean = false,
     val query: String = "",
     val results: SearchResults = SearchResults.Idle,
     /** Lo que se ve sin búsqueda; no depende del campo. */
@@ -22,19 +20,14 @@ data class SearchUiState(
 ) {
     val isSelecting: Boolean get() = selected.isNotEmpty()
 
-    /** Recientes que contienen lo escrito, mientras se escribe: al lanzarse la búsqueda en vivo se van. */
-    val suggestions: List<String>
-        get() {
-            val q = query.trim()
-            if (!isSearchOpen || q.isEmpty() || q == searchedQuery) return emptyList()
-            return recentSearches
-                .filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }
-                .take(MAX_SUGGESTIONS)
-        }
+    /** Pista del campo vacío: la búsqueda más reciente. */
+    val lastSearch: String? get() = recentSearches.firstOrNull()
 
-    private companion object {
-        const val MAX_SUGGESTIONS = 5
-    }
+    /** Lo que completa lo escrito: la reciente más nueva que empieza igual y es más larga. null si no hay. */
+    val completion: String?
+        get() = query.takeIf { it.isNotBlank() }?.let { q ->
+            recentSearches.firstOrNull { it.length > q.length && it.startsWith(q, ignoreCase = true) }
+        }
 }
 
 sealed interface SearchResults {

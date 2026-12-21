@@ -6,6 +6,7 @@ import com.liro.data.local.db.LiroDatabase
 import com.liro.data.local.db.dao.FavoriteDao
 import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.dao.PlayDao
+import com.liro.data.local.db.dao.PlaylistDao
 import com.liro.data.local.db.dao.SongDao
 import dagger.Module
 import dagger.Provides
@@ -22,7 +23,7 @@ object DatabaseModule {
     @Singleton
     fun database(@ApplicationContext context: Context): LiroDatabase =
         Room.databaseBuilder(context, LiroDatabase::class.java, "liro.db")
-            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7)
+            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7, LiroDatabase.MIGRATION_7_8)
             .build()
 
     @Provides
@@ -36,4 +37,7 @@ object DatabaseModule {
 
     @Provides
     fun favoriteDao(db: LiroDatabase): FavoriteDao = db.favoriteDao()
+
+    @Provides
+    fun playlistDao(db: LiroDatabase): PlaylistDao = db.playlistDao()
 }

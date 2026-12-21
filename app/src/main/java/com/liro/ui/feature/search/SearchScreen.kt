@@ -53,7 +53,7 @@ import com.liro.ui.components.SongListPlaceholder
 import com.liro.ui.theme.LiroTheme
 
 /**
- * Cuerpo de la pestaña Buscar: sigue en vivo a lo que se escribe en el campo del header.
+ * Pestaña Buscar: la barra ([SearchBar]) fija arriba y, debajo, lo que sigue en vivo a lo que se escribe.
  * Deslizar una fila a la derecha la marca (o desmarca); con algo marcado, un toque también. Lo marcado se descarga
  * desde el ⋮ del header. Las filas no llevan botón de descarga.
  */
@@ -69,14 +69,26 @@ fun SearchScreen(
     onToggleSelected: (Song) -> Unit = {},
     /** Botón de reproducir sin abrir el detalle: la canción, su sección como cola (null = los resultados) y si se oculta. */
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
+    onQueryChange: (String) -> Unit = {},
+    onSearchSubmit: () -> Unit = {},
 ) {
+    Column(modifier.fillMaxSize()) {
+    // Fija sobre los resultados: no se va con el scroll.
+    SearchBar(
+        query = state.query,
+        lastSearch = state.lastSearch,
+        completion = state.completion,
+        onQueryChange = onQueryChange,
+        onSearchSubmit = onSearchSubmit,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
     // La clave decide cuándo hay fundido: entre estados distintos, no en cada lista nueva. Sin búsqueda, también
     // entre esqueleto, secciones y bienvenida.
     AnimatedContent(
         targetState = state,
         contentKey = { it.results::class to if (it.results == SearchResults.Idle) it.home.phase() else null },
         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         label = "searchResults",
     ) { target ->
         when (val results = target.results) {
@@ -86,9 +98,7 @@ fun SearchScreen(
                 HomePhase.WELCOME -> EmptyState(
                     illustration = R.drawable.ic_empty_search,
                     title = stringResource(R.string.search_empty_title),
-                    message = stringResource(
-                        if (target.isSearchOpen) R.string.search_empty_message_typing else R.string.search_empty_message,
-                    ),
+                    message = stringResource(R.string.search_empty_message),
                     modifier = Modifier.imePadding(), // se centra en lo que deja ver el teclado
                 )
             }
@@ -120,6 +130,7 @@ fun SearchScreen(
                 action = { FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.retry)) } },
             )
         }
+    }
     }
 }
 
@@ -216,7 +227,7 @@ private fun SearchScreenResultsPreview() {
     val songs = List(5) { Song("url$it", "Canción $it", "Artista $it", 200L + it, viewCount = 1_250_000L * (it + 1)) }
     LiroTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
-            SearchScreen(SearchUiState(true, "can", SearchResults.Success(songs, canLoadMore = true)), {}, {}, {})
+            SearchScreen(SearchUiState("can", SearchResults.Success(songs, canLoadMore = true)), {}, {}, {})
         }
     }
 }

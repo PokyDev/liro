@@ -9,13 +9,16 @@ import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.entity.FavoriteEntity
 import com.liro.data.local.db.entity.FolderEntity
 import com.liro.data.local.db.dao.PlayDao
+import com.liro.data.local.db.dao.PlaylistDao
+import com.liro.data.local.db.entity.PlaylistEntity
+import com.liro.data.local.db.entity.PlaylistSongEntity
 import com.liro.data.local.db.dao.SongDao
 import com.liro.data.local.db.entity.PlayEntity
 import com.liro.data.local.db.entity.SongEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class],
-    version = 7,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class],
+    version = 8,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
@@ -23,8 +26,25 @@ abstract class LiroDatabase : RoomDatabase() {
     abstract fun playDao(): PlayDao
     abstract fun folderDao(): FolderDao
     abstract fun favoriteDao(): FavoriteDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
+        /** v8: listas de reproducción de favoritas. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL COLLATE NOCASE, `createdAt` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_playlists_name` ON `playlists` (`name`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` INTEGER NOT NULL, `url` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `url`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_url` ON `playlist_songs` (`url`)")
+            }
+        }
+
         /** v7: canciones favoritas. */
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.model.DownloadState
@@ -182,11 +183,11 @@ internal fun CountdownRing(color: Color, track: Color) {
     Ring(remaining.value, color, track)
 }
 
-/** Anillo de 36 dp lleno en [progress] (0–1), en sentido horario desde arriba. */
+/** Anillo (36 dp si no se dice otra cosa) lleno en [progress] (0–1), en sentido horario desde arriba. */
 @Composable
-internal fun Ring(progress: Float, color: Color, track: Color) {
-    Canvas(Modifier.size(36.dp)) {
-        val stroke = 2.5.dp.toPx()
+internal fun Ring(progress: Float, color: Color, track: Color, modifier: Modifier = Modifier.size(36.dp), strokeWidth: Dp = 2.5.dp) {
+    Canvas(modifier) {
+        val stroke = strokeWidth.toPx()
         val inset = stroke / 2
         val arcSize = Size(size.width - stroke, size.height - stroke)
         drawCircle(track, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))

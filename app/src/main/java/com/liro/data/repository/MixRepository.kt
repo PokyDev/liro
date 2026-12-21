@@ -18,6 +18,7 @@ class MixRepository @Inject constructor(
     private val youtube: YoutubeDataSource,
     private val listening: ListeningRepository,
     private val downloads: DownloadRepository,
+    private val favorites: FavoritesRepository,
 ) {
 
     /**
@@ -26,7 +27,7 @@ class MixRepository @Inject constructor(
      * Sin red, el mix sigue con el resto de lo descargado. [SongPage.next] trae más canciones, nunca repetidas.
      */
     suspend fun mix(seed: Song, local: List<Song>, keepOrder: Boolean = false): SongPage {
-        val taste = Taste(listening.frequent(FREQUENT_SONGS).first())
+        val taste = Taste(listening.frequent(FREQUENT_SONGS).first(), favorites.songs.first())
         val library = downloads.songs.first()
         val remote = try {
             youtube.getMix(seed.url)
@@ -77,16 +78,27 @@ class MixRepository @Inject constructor(
 /** Identidad de una canción venga de donde venga (youtube.com o music.youtube.com). */
 internal val Song.key: String get() = videoId(url) ?: url
 
-/** Lo que el historial dice de los gustos del usuario. */
-internal class Taste(frequent: List<Pair<Song, Int>>) {
+/** Lo que el historial y el corazón dicen de los gustos del usuario. [hearted]: las favoritas, la más reciente primero. */
+internal class Taste(frequent: List<Pair<Song, Int>>, hearted: List<Song> = emptyList()) {
+    private val heartedKeys = hearted.mapTo(HashSet()) { it.key }
     private val songPlays = frequent.associate { (song, plays) -> song.key to plays }
-    private val artistPlays = frequent.groupingBy { it.first.artist.lowercase() }.fold(0) { sum, (_, plays) -> sum + plays }
-    /** Escuchadas más de una vez, la más escuchada primero. */
-    val favorites = frequent.filter { it.second >= 2 }.map { it.first }
+    private val artistPlays = withHearted(frequent, hearted)
+        .groupingBy { it.first.artist.lowercase() }.fold(0) { sum, (_, plays) -> sum + plays }
+    /** Las del corazón y luego las escuchadas más de una vez (la más escuchada primero), sin repetir. */
+    val favorites = (hearted + frequent.filter { it.second >= 2 }.map { it.first }).distinctBy { it.key }
 
-    /** Cuánto le gusta: la canción cuenta doble que su artista. */
-    fun score(song: Song): Int = 2 * (songPlays[song.key] ?: 0) + (artistPlays[song.artist.lowercase()] ?: 0)
+    /** Cuánto le gusta: la canción cuenta doble que su artista, y el corazón la adelanta lo más que se puede. */
+    fun score(song: Song): Int = 2 * (songPlays[song.key] ?: 0) +
+        (if (song.key in heartedKeys) HEART_SONG_BONUS else 0) +
+        (artistPlays[song.artist.lowercase()] ?: 0)
 }
+
+/** Una favorita cuenta como [HEART_ARTIST_PLAYS] escuchas para su artista. Al final: la imagen sigue saliendo de lo escuchado. */
+internal fun withHearted(frequent: List<Pair<Song, Int>>, hearted: List<Song>): List<Pair<Song, Int>> =
+    frequent + hearted.map { it to HEART_ARTIST_PLAYS }
+
+private const val HEART_SONG_BONUS = 6 // = MAX_NUDGE: una favorita sube todo lo que el mix permite
+private const val HEART_ARTIST_PLAYS = 2
 
 /**
  * [seed], [local] de lo que más gusta a lo que menos (o en su orden, con [keepOrder]), y [remote] en el orden de

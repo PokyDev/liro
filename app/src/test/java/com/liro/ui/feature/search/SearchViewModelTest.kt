@@ -124,20 +124,18 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `la X deja todo como al entrar y salir de la pestaña solo recoge el campo`() = runTest(dispatcher) {
+    fun `salir de la pestaña conserva lo buscado y borrar el texto vuelve a Idle`() = runTest(dispatcher) {
         val vm = SearchViewModel(repository, listening, settings)
-        vm.onOpenSearch()
         vm.onQueryChange("soda")
         advanceUntilIdle()
 
         vm.onLeaveTab()
-        assertEquals(false, vm.uiState.value.isSearchOpen)
         assertEquals("soda", vm.uiState.value.query)
+        assertEquals(listOf(Song("u-soda", "soda", "Artista", 200)), (vm.uiState.value.results as SearchResults.Success).songs)
 
-        vm.onOpenSearch()
-        vm.onCloseSearch()
+        vm.onQueryChange("")
         advanceUntilIdle()
-        assertEquals(SearchUiState(home = SearchHome(emptyList(), ListeningFavorites())), vm.uiState.value)
+        assertEquals(SearchResults.Idle, vm.uiState.value.results)
     }
 
     @Test
@@ -186,7 +184,7 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `lo reciente y lo favorito llegan al estado y se conservan al cerrar la búsqueda`() = runTest(dispatcher) {
+    fun `lo reciente y lo favorito llegan al estado y se conservan al buscar`() = runTest(dispatcher) {
         val favorites = ListeningFavorites(listOf(Song("t", "Hit", "Artista", -1) to 3), listOf(Artist("Artista", null, 3)))
         val recent = listOf(Song("r", "Soda", "Soda Stereo", 1))
         val vm = SearchViewModel(repository, listening, settings)
@@ -195,13 +193,13 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertEquals(SearchHome(recent, favorites), vm.uiState.value.home)
 
-        vm.onOpenSearch()
-        vm.onCloseSearch()
+        vm.onQueryChange("soda")
+        advanceUntilIdle()
         assertEquals(SearchHome(recent, favorites), vm.uiState.value.home)
     }
 
     @Test
-    fun `marcar sobrevive a otra busqueda y salir de la pestana o cerrar lo suelta`() = runTest(dispatcher) {
+    fun `marcar sobrevive a otra busqueda y salir de la pestana lo suelta`() = runTest(dispatcher) {
         val vm = SearchViewModel(repository, listening, settings)
         val a = Song("a", "A", "Artista", 200)
         val b = Song("b", "B", "Artista", 200)
@@ -214,36 +212,26 @@ class SearchViewModelTest {
         assertEquals(true, vm.uiState.value.isSelecting)
         vm.onLeaveTab()
         assertEquals(false, vm.uiState.value.isSelecting)
-        vm.onToggleSelected(a)
-        vm.onCloseSearch()
-        assertEquals(false, vm.uiState.value.isSelecting)
     }
 
     @Test
-    fun `las recientes que coinciden se sugieren mientras se escribe y se van al lanzarse la busqueda`() = runTest(dispatcher) {
-        settings.recent.value = listOf("Soda Stereo", "Shakira", "sodas", "soda", "Sodastereo", "Bad Bunny", "a soda b", "soda x")
+    fun `completa con la reciente mas nueva que empieza igual y sigue tras llegar los resultados`() = runTest(dispatcher) {
+        settings.recent.value = listOf("a soda b", "Shakira", "Soda Stereo", "sodas", "soda")
         val vm = SearchViewModel(repository, listening, settings)
-        vm.onOpenSearch()
-        vm.onQueryChange("sod")
         runCurrent()
-        // Contienen lo escrito, la más nueva primero y como mucho 5.
-        assertEquals(listOf("Soda Stereo", "sodas", "soda", "Sodastereo", "a soda b"), vm.uiState.value.suggestions)
+        assertEquals("a soda b", vm.uiState.value.lastSearch)
+        assertEquals(null, vm.uiState.value.completion) // sin escribir, solo la pista
 
-        vm.onQueryChange("soda")
-        runCurrent()
-        // La idéntica no se sugiere.
-        assertEquals(listOf("Soda Stereo", "sodas", "Sodastereo", "a soda b", "soda x"), vm.uiState.value.suggestions)
-
-        advanceUntilIdle()
-        assertEquals(emptyList<String>(), vm.uiState.value.suggestions)
-
-        // Sigue escribiendo: vuelven las que coinciden, sin distinguir mayúsculas.
-        vm.onQueryChange("sodaS")
-        assertEquals(listOf("Sodastereo"), vm.uiState.value.suggestions)
-
-        vm.onLeaveTab()
         vm.onQueryChange("so")
-        assertEquals(emptyList<String>(), vm.uiState.value.suggestions)
+        // Empieza por lo escrito (no basta con contenerlo), la más nueva y sin distinguir mayúsculas.
+        assertEquals("Soda Stereo", vm.uiState.value.completion)
+        advanceUntilIdle()
+        assertEquals("Soda Stereo", vm.uiState.value.completion) // no se va al llegar la búsqueda en vivo
+
+        vm.onQueryChange("SODAS")
+        assertEquals(null, vm.uiState.value.completion) // igual que una reciente: nada que completar
+        vm.onQueryChange("   ")
+        assertEquals(null, vm.uiState.value.completion)
     }
 
     @Test
