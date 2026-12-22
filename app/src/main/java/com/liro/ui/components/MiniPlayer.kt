@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.liro.R
+import com.liro.model.PlaybackIssue
+import com.liro.model.RecoveryStep
 import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
 
@@ -78,7 +81,12 @@ fun MiniPlayer(
     onToggleCompact: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** No suena: el motivo ocupa el sitio de las ondas y la línea de la recuperación el de la barra. */
+    issue: PlaybackIssue? = null,
+    recoveryStep: RecoveryStep? = null,
+    retryAt: Long = 0,
 ) {
+    val failing = issue != null && recoveryStep != null
     // Minimizar y maximizar: el contenido se desvanece, la tarjeta cambia de medida (una sola animación, en un solo nodo)
     // y el contenido nuevo aparece mientras tanto. Nada más se mueve ni cambia de tamaño por separado.
     var shownCompact by remember { mutableStateOf(compact) }
@@ -134,7 +142,21 @@ fun MiniPlayer(
                                 modifier = Modifier.padding(bottom = 6.dp),
                             )
                         }
-                        Waveform(levels, isPlaying, height = waveHeight, gap = 2.dp)
+                        if (failing) {
+                            Text(
+                                text = stringResource(issue.titleRes()),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            // Minimizado no hay barra: la línea va bajo el motivo.
+                            if (shownCompact && recoveryStep != null && recoveryStep != RecoveryStep.FAILED) {
+                                RecoveryLine(recoveryStep, retryAt, Modifier.padding(top = 8.dp), showLabel = false)
+                            }
+                        } else {
+                            Waveform(levels, isPlaying, height = waveHeight, gap = 2.dp)
+                        }
                     }
                 }
                 if (shownCompact) {
@@ -160,7 +182,14 @@ fun MiniPlayer(
             }
             if (!shownCompact) {
                 Column {
-                    Progress(positionMs, durationMs, onSeek, Modifier.padding(end = 8.dp), compact = true)
+                    if (failing && recoveryStep != null && recoveryStep != RecoveryStep.FAILED) {
+                        // Mismo alto que la barra (48 dp del slider), para que nada salte.
+                        Box(Modifier.height(48.dp).padding(end = 8.dp), contentAlignment = Alignment.Center) {
+                            RecoveryLine(recoveryStep, retryAt, inline = true)
+                        }
+                    } else {
+                        Progress(positionMs, durationMs, onSeek, Modifier.padding(end = 8.dp), compact = true)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,

@@ -64,7 +64,7 @@ class PlayerViewModel @Inject constructor(
                     it.copy(
                         song = song,
                         details = when {
-                            playback.hasError -> DetailsState.Error
+                            playback.hasError || playback.issue != null -> DetailsState.Error
                             ready != null -> DetailsState.Ready(ready)
                             else -> DetailsState.Loading
                         },
@@ -82,6 +82,9 @@ class PlayerViewModel @Inject constructor(
                         mix = playback.queue,
                         mixIndex = playback.queueIndex,
                         mixSeedTitle = playback.mixSeedTitle,
+                        issue = playback.issue,
+                        recoveryStep = playback.recoveryStep,
+                        retryAt = playback.retryAt,
                     )
                 }
             }.collect {}

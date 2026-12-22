@@ -1,6 +1,8 @@
 package com.liro.ui.feature.player
 
 import com.liro.model.MiniPlayerLayout
+import com.liro.model.PlaybackIssue
+import com.liro.model.RecoveryStep
 import com.liro.model.Song
 import com.liro.model.SongDetails
 
@@ -30,6 +32,10 @@ data class PlayerUiState(
     val mixSeedTitle: String? = null,
     /** Armando el mix de la canción tocada: la lista muestra filas esqueleto. */
     val mixLoading: Boolean = false,
+    /** Por qué no suena y qué hace el reproductor (cuenta atrás hasta [retryAt], reintento, otra versión). */
+    val issue: PlaybackIssue? = null,
+    val recoveryStep: RecoveryStep? = null,
+    val retryAt: Long = 0,
     /** Modo y posición del mini-player; null hasta leerlos de DataStore (así no aparece en un sitio y salta a otro). */
     val miniPlayer: MiniPlayerLayout? = null,
 )

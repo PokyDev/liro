@@ -12,6 +12,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.liro.model.PlaybackIssue
+import com.liro.model.RecoveryStep
 import com.liro.model.Song
 import com.liro.model.SongDetails
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +35,11 @@ data class PlaybackState(
     /** La cola tiene más de una canción (el mix ya llegó): hay a dónde avanzar. */
     val hasQueue: Boolean = false,
     val hasError: Boolean = false,
+    /** Por qué no suena la canción y qué hace el reproductor al respecto; null si todo suena. */
+    val issue: PlaybackIssue? = null,
+    val recoveryStep: RecoveryStep? = null,
+    /** `SystemClock.elapsedRealtime()` en que acaba la cuenta atrás; 0 sin cuenta. */
+    val retryAt: Long = 0,
     /** La cola (el mix) y dónde está la canción que suena; -1 sin canción. */
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
@@ -178,6 +185,9 @@ class PlayerConnection @Inject constructor(
             hasNext = c.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT),
             hasQueue = c.mediaItemCount > 1,
             hasError = c.playerError != null,
+            issue = c.sessionExtras.getString(PlaybackService.KEY_ISSUE)?.let(PlaybackIssue::valueOf),
+            recoveryStep = c.sessionExtras.getString(PlaybackService.KEY_RECOVERY)?.let(RecoveryStep::valueOf),
+            retryAt = c.sessionExtras.getLong(PlaybackService.KEY_RETRY_AT),
             queue = queue,
             queueIndex = if (song == null) -1 else c.currentMediaItemIndex,
             mixSeedTitle = c.playlistMetadata.title?.toString(),

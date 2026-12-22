@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -164,6 +165,9 @@ fun LiroNavHost(
     val onHomeTab = selectedTab == Tab.HOME.ordinal
     val onLibraryTab = selectedTab == Tab.LIBRARY.ordinal
     val onFavoritesTab = selectedTab == Tab.FAVORITES.ordinal
+    // Botón de crear del header: se recuerda fuera de esas pestañas para que la salida se desvanezca con su propio icono.
+    var createIsPlaylist by remember { mutableStateOf(false) }
+    if (onLibraryTab) createIsPlaylist = false else if (onFavoritesTab) createIsPlaylist = true
     // Inicio y Buscar marcan para descargar; la Biblioteca, para mover o eliminar.
     val downloadSelecting = (onHomeTab && home.isSelecting) || (onSearchTab && search.isSelecting)
 
@@ -352,35 +356,38 @@ fun LiroNavHost(
                         folderBackProgress = { if (onLibraryTab) libraryDrag.backProgress.value else 0f },
                         // Las listas no se anidan: "Nueva lista" solo fuera de una.
                         showCreateFolder = onLibraryTab || (onFavoritesTab && favorites.currentPlaylist == null),
+                        // Biblioteca ⇄ Favoritos: el botón sigue visible y solo cambia el icono, con fundido cruzado.
                         createFolderMenu = {
-                            if (onFavoritesTab) {
-                                CreateNameButton(
-                                    icon = R.drawable.ic_create_playlist,
-                                    title = stringResource(R.string.playlist_create_open),
-                                    hint = stringResource(R.string.playlist_name_hint),
-                                    takenMessage = stringResource(R.string.playlist_name_taken),
-                                    name = favorites.playlistName,
-                                    nameTaken = favorites.playlistNameTaken,
-                                    canCreate = favorites.canCreatePlaylist,
-                                    armed = favorites.createArmed,
-                                    onNameChange = favoritesViewModel::onPlaylistNameChange,
-                                    onCreateClick = favoritesViewModel::onCreatePlaylistClick,
-                                    onDismiss = favoritesViewModel::onCreateMenuDismiss,
-                                )
-                            } else {
-                                CreateNameButton(
-                                    icon = R.drawable.ic_create_folder,
-                                    title = stringResource(R.string.folder_create_open),
-                                    hint = stringResource(R.string.folder_name_hint),
-                                    takenMessage = stringResource(R.string.folder_name_taken),
-                                    name = library.folderName,
-                                    nameTaken = library.folderNameTaken,
-                                    canCreate = library.canCreateFolder,
-                                    armed = library.createArmed,
-                                    onNameChange = libraryViewModel::onFolderNameChange,
-                                    onCreateClick = libraryViewModel::onCreateFolderClick,
-                                    onDismiss = libraryViewModel::onCreateMenuDismiss,
-                                )
+                            Crossfade(createIsPlaylist, animationSpec = tween(300), label = "createButton") { isPlaylist ->
+                                if (isPlaylist) {
+                                    CreateNameButton(
+                                        icon = R.drawable.ic_create_playlist,
+                                        title = stringResource(R.string.playlist_create_open),
+                                        hint = stringResource(R.string.playlist_name_hint),
+                                        takenMessage = stringResource(R.string.playlist_name_taken),
+                                        name = favorites.playlistName,
+                                        nameTaken = favorites.playlistNameTaken,
+                                        canCreate = favorites.canCreatePlaylist,
+                                        armed = favorites.createArmed,
+                                        onNameChange = favoritesViewModel::onPlaylistNameChange,
+                                        onCreateClick = favoritesViewModel::onCreatePlaylistClick,
+                                        onDismiss = favoritesViewModel::onCreateMenuDismiss,
+                                    )
+                                } else {
+                                    CreateNameButton(
+                                        icon = R.drawable.ic_create_folder,
+                                        title = stringResource(R.string.folder_create_open),
+                                        hint = stringResource(R.string.folder_name_hint),
+                                        takenMessage = stringResource(R.string.folder_name_taken),
+                                        name = library.folderName,
+                                        nameTaken = library.folderNameTaken,
+                                        canCreate = library.canCreateFolder,
+                                        armed = library.createArmed,
+                                        onNameChange = libraryViewModel::onFolderNameChange,
+                                        onCreateClick = libraryViewModel::onCreateFolderClick,
+                                        onDismiss = libraryViewModel::onCreateMenuDismiss,
+                                    )
+                                }
                             }
                         },
                     )
@@ -600,6 +607,9 @@ fun LiroNavHost(
                                 hasPrevious = player.hasPrevious,
                                 hasNext = player.hasNext,
                                 canAutoNext = player.canAutoNext,
+                                issue = player.issue,
+                                recoveryStep = player.recoveryStep,
+                                retryAt = player.retryAt,
                                 compact = layout.compact,
                                 onExpand = { showPlayer = true },
                                 onPlayPause = playerViewModel::onPlayPause,

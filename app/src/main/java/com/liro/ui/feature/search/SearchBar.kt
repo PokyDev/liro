@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +94,8 @@ fun SearchBar(
     val hint = lastSearch ?: stringResource(R.string.search_placeholder)
     val hintDescription = lastSearch?.let { stringResource(R.string.search_last_hint, it) } ?: hint
     val completeLabel = stringResource(R.string.search_complete)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
 
     Surface(
         shape = CircleShape,
@@ -130,7 +135,11 @@ fun SearchBar(
                         .semantics { if (field.text.isEmpty()) contentDescription = hintDescription },
                     decorationBox = { inner ->
                         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
+                            // BasicTextField da al campo un ancho mínimo de 10 «H»: se recorta a lo escrito para que el gris vaya pegado.
+                            val fit = if (rest == null) Modifier else with(density) {
+                                Modifier.widthIn(max = measurer.measure(field.text, textStyle).size.width.toDp() + 2.dp)
+                            }
+                            Box(Modifier.weight(1f, fill = false).then(fit), contentAlignment = Alignment.CenterStart) {
                                 if (field.text.isEmpty()) {
                                     Text(hint, style = textStyle, color = hintColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }

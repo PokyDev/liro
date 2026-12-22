@@ -1,9 +1,23 @@
 package com.liro.data.remote.youtube
 
 import com.liro.model.CommunityPlaylist
+import com.liro.model.PlaybackIssue
 import com.liro.model.Song
 import com.liro.model.SongDetails
 import com.liro.model.SongPage
+import com.liro.model.SongUnavailableException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.PaidContentException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import org.schabi.newpipe.extractor.exceptions.UnsupportedContentInCountryException
+import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -71,14 +85,33 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
      * La URL de audio caduca en horas: resolver justo antes de usarla y no guardarla.
      */
     suspend fun getDetails(songUrl: String): SongDetails = withContext(Dispatchers.IO) {
-        val info = StreamInfo.getInfo(service, songUrl)
+        val info = try {
+            StreamInfo.getInfo(service, songUrl)
+        } catch (e: Exception) {
+            throw SongUnavailableException(issueOf(e) ?: throw e, e)
+        }
         val audioUrl = info.audioStreams
             // Solo descarga directa (sin DASH/HLS): es lo que sirve tanto para streaming como para guardar el archivo.
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
             .maxByOrNull { it.averageBitrate }
             ?.content
-            ?: error("No hay stream de audio para $songUrl")
+            ?: throw SongUnavailableException(PlaybackIssue.UNAVAILABLE)
         SongDetails(audioUrl = audioUrl, likeCount = info.likeCount, viewCount = info.viewCount)
+    }
+
+    /** Otras subidas de [query] para cuando YouTube niega una: canciones y luego videos musicales (lyric, oficial…). */
+    suspend fun searchAlternatives(query: String): List<Song> = coroutineScope {
+        listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS, YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS)
+            .map { filter ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
+                        SearchInfo.getInfo(service, handler).relatedItems.filterIsInstance<StreamInfoItem>().map { it.toSong() }
+                    }.getOrDefault(emptyList())
+                }
+            }
+            .awaitAll()
+            .flatten()
     }
 
     /**
@@ -194,6 +227,18 @@ internal fun resizeArtwork(url: String, px: Int): String = url.replace(Regex("=w
  */
 internal fun artistName(uploader: String): String =
     uploader.replace(Regex("""\s+(and|y)\s+\d+\s+(more|más)$|\s+Official$|\s+-\s+Topic$"""), "")
+
+/** El motivo de un error de NewPipe al abrir una canción; null si no es de los que se explican (se relanza tal cual). */
+private fun issueOf(e: Throwable): PlaybackIssue? = when (e) {
+    is GeographicRestrictionException, is UnsupportedContentInCountryException -> PlaybackIssue.REGION
+    is YoutubeMusicPremiumContentException, is PaidContentException -> PlaybackIssue.PREMIUM
+    is AgeRestrictedContentException -> PlaybackIssue.AGE
+    is PrivateContentException -> PlaybackIssue.PRIVATE
+    is ContentNotAvailableException -> PlaybackIssue.UNAVAILABLE
+    is ReCaptchaException, is SignInConfirmNotBotException -> PlaybackIssue.BLOCKED
+    is UnknownHostException, is SocketTimeoutException, is ConnectException -> PlaybackIssue.OFFLINE
+    else -> e.cause?.takeIf { it !== e }?.let(::issueOf)
+}
 
 /** El id de 11 caracteres de una URL de YouTube o YT Music. */
 internal fun videoId(url: String): String? = Regex("""[?&]v=([\w-]{11})""").find(url)?.groupValues?.get(1)

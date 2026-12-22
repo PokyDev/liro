@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +63,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
@@ -86,6 +84,8 @@ import com.liro.ui.components.SkipButton
 import com.liro.ui.components.Waveform
 import com.liro.ui.components.ThemeToggleButton
 import com.liro.ui.components.formatCount
+import com.liro.ui.components.AlternativeBadge
+import com.liro.ui.components.PlaybackIssueNotice
 import com.liro.ui.components.Progress
 import com.liro.ui.components.viewsLabel
 import com.liro.ui.theme.LiroTheme
@@ -361,7 +361,7 @@ fun PlayerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (error) {
-                            PlaybackError(onRetry)
+                            PlaybackIssueNotice(state.issue, state.recoveryStep, state.retryAt, onRetry)
                         } else {
                             Waveform(
                                 levels,
@@ -428,6 +428,9 @@ fun PlayerScreen(
                 hasPrevious = state.hasPrevious,
                 hasNext = state.hasNext,
                 canAutoNext = state.canAutoNext,
+                issue = state.issue,
+                recoveryStep = state.recoveryStep,
+                retryAt = state.retryAt,
                 compact = state.miniPlayer?.compact ?: false,
                 onExpand = { onMixAnchor(0) },
                 onPlayPause = onPlayPause,
@@ -569,6 +572,11 @@ private fun SongInfo(
         val ready = (details as? DetailsState.Ready)?.details
         val views = ready?.viewCount?.takeIf { it >= 0 } ?: song.viewCount.takeIf { it >= 0 }
         // Con la portada a todo el ancho, vistas y likes se apartan: título y artista quedan solos sobre ella.
+        // Las vistas y likes son de la subida que suena, no de la original: la píldora lo deja claro.
+        if (ready?.alternative == true) {
+            AlternativeBadge(Modifier.graphicsLayer { alpha = statsAlpha() })
+            Spacer(Modifier.height(10.dp))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.graphicsLayer { alpha = statsAlpha() }) {
             if (views != null) Stat(R.drawable.ic_views, viewsLabel(views))
             // Los likes solo existen al abrir la canción: entran con un fundido cuando llegan.
@@ -588,7 +596,8 @@ private fun Stat(icon: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Una línea: sin sitio, partido letra a letra crecía en vertical y le quitaba el alto a la portada.
+        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -643,20 +652,6 @@ private fun SongSwap(song: Song, forward: Boolean, animate: () -> Boolean, modif
 
 private const val SONG_CHANGE_MS = 300
 private val SONG_SHIFT = 30.dp
-
-@Composable
-private fun PlaybackError(onRetry: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 16.dp)) {
-        Text(
-            text = stringResource(R.string.player_error),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(16.dp))
-        FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
-    }
-}
 
 @Preview(name = "Oscuro", showSystemUi = true)
 @Composable

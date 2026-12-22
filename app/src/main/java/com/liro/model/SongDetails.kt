@@ -7,4 +7,6 @@ data class SongDetails(
     val likeCount: Long,
     /** -1 si se desconoce. */
     val viewCount: Long,
+    /** YouTube negó la canción y suena otra subida del mismo tema. */
+    val alternative: Boolean = false,
 )

@@ -36,12 +36,19 @@ import com.liro.MainActivity
 import com.liro.R
 import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
+import com.liro.model.PlaybackIssue
+import com.liro.model.RETRY_DELAY_MS
+import com.liro.model.RecoveryStep
+import com.liro.model.SongUnavailableException
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 
 /**
@@ -70,6 +77,8 @@ class PlaybackService : MediaSessionService() {
     private var ended = false
     /** Canción que ya se volvió a resolver tras un 403: solo se reintenta una vez. */
     private var retried403: String? = null
+    /** La canción que no suena y en qué paso va su recuperación; null si todo suena. */
+    private var recovery: Recovery? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -103,6 +112,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(countPlay)
+        handler.removeCallbacks(retry)
         scope.cancel()
         session?.run {
             player.release()
@@ -149,16 +159,69 @@ class PlaybackService : MediaSessionService() {
         }
         exoPlayer.repeatMode = if (newMode == PlaybackMode.REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         exoPlayer.pauseAtEndOfMediaItems = newMode == PlaybackMode.ONCE
+        publishExtras()
+        session?.setMediaButtonPreferences(listOf(modeButton(newMode), closeButton()))
+    }
+
+    /** El modo y la recuperación viajan a la UI en las extras de la sesión. */
+    private fun publishExtras() {
         val session = session ?: return
         session.setSessionExtras(
             Bundle().apply {
                 // Sin anterior/siguiente su hueco queda vacío: los demás botones no cambian de sitio.
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
-                putString(KEY_MODE, newMode.name)
+                putString(KEY_MODE, mode.name)
+                recovery?.let {
+                    putString(KEY_ISSUE, it.issue.name)
+                    putString(KEY_RECOVERY, it.step.name)
+                    putLong(KEY_RETRY_AT, it.retryAt)
+                }
             },
         )
-        session.setMediaButtonPreferences(listOf(modeButton(newMode), closeButton()))
+    }
+
+    private fun setRecovery(value: Recovery?) {
+        if (value == recovery) return
+        if (value?.step != RecoveryStep.WAITING) handler.removeCallbacks(retry)
+        recovery = value
+        publishExtras()
+    }
+
+    /** Fin de la cuenta atrás: la misma canción otra vez, con la URL resuelta de nuevo. Suena si no se pausó. */
+    private val retry = Runnable {
+        val current = recovery?.takeIf { it.step == RecoveryStep.WAITING } ?: return@Runnable
+        setRecovery(current.copy(step = RecoveryStep.RETRYING, retryAt = 0))
+        resolver.invalidate(current.url)
+        exoPlayer.prepare()
+    }
+
+    /**
+     * No suena: aviso con el motivo y 3 s → un reintento → otra subida del mismo tema → la siguiente de la cola.
+     * Sin conexión no se salta (la siguiente tampoco sonaría): se reintenta cada 3 s hasta que vuelva la red.
+     */
+    private fun recover(item: MediaItem, issue: PlaybackIssue) {
+        val current = recovery?.takeIf { it.url == item.mediaId }
+        val offlineAgain = issue == PlaybackIssue.OFFLINE && current?.step == RecoveryStep.RETRYING
+        when {
+            current == null || current.step == RecoveryStep.FAILED || offlineAgain -> {
+                setRecovery(Recovery(item.mediaId, issue, RecoveryStep.WAITING, SystemClock.elapsedRealtime() + RETRY_DELAY_MS))
+                handler.removeCallbacks(retry)
+                handler.postDelayed(retry, RETRY_DELAY_MS)
+            }
+            current.step == RecoveryStep.RETRYING -> {
+                setRecovery(current.copy(issue = issue, step = RecoveryStep.ALTERNATIVE))
+                resolver.useAlternative(item.toSong(), issue)
+                exoPlayer.prepare()
+            }
+            current.step == RecoveryStep.ALTERNATIVE && exoPlayer.hasNextMediaItem() -> {
+                exoPlayer.seekToNextMediaItem() // la transición limpia la recuperación
+                exoPlayer.prepare()
+            }
+            // Sin siguiente: queda parada con el motivo y el botón Reintentar.
+            current.step == RecoveryStep.ALTERNATIVE -> setRecovery(current.copy(step = RecoveryStep.FAILED))
+            else -> Unit // WAITING: la cuenta atrás ya está en marcha
+        }
     }
 
     private fun modeButton(mode: PlaybackMode): CommandButton {
@@ -254,20 +317,31 @@ class PlaybackService : MediaSessionService() {
         }
 
         // También con Repetir: cada vuelta es otra escucha.
+        // Cargó (aunque esté en pausa): la recuperación terminó bien.
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) setRecovery(null)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             ended = false
+            setRecovery(null)
             restartCount()
         }
 
-        /** Un 403 suele ser una URL caducada o rechazada: se resuelve otra vez y se sigue en el mismo punto (una vez por canción). */
+        /**
+         * Un 403 suele ser una URL caducada o rechazada: se resuelve otra vez y se sigue en el mismo punto (una vez por
+         * canción, sin aviso). Cualquier otro error, o un 403 que persiste, pasa por [recover].
+         */
         override fun onPlayerError(error: PlaybackException) {
-            val songUrl = exoPlayer.currentMediaItem?.mediaId ?: return
+            val item = exoPlayer.currentMediaItem ?: return
             val is403 = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 403
-            if (is403 && retried403 != songUrl) {
-                retried403 = songUrl
-                resolver.invalidate(songUrl)
+            if (is403 && retried403 != item.mediaId) {
+                retried403 = item.mediaId
+                resolver.invalidate(item.mediaId)
                 exoPlayer.prepare()
+                return
             }
+            recover(item, playbackIssueOf(error))
         }
     }
 
@@ -275,7 +349,25 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_MODE = "liro.MODE"
         const val ACTION_CLOSE = "liro.CLOSE"
         const val KEY_MODE = "liro.mode"
+        const val KEY_ISSUE = "liro.issue"
+        const val KEY_RECOVERY = "liro.recovery"
+        /** `SystemClock.elapsedRealtime()` en que termina la cuenta atrás; 0 sin cuenta. */
+        const val KEY_RETRY_AT = "liro.retryAt"
     }
+}
+
+private data class Recovery(val url: String, val issue: PlaybackIssue, val step: RecoveryStep, val retryAt: Long = 0)
+
+/** El motivo que viene en la cadena de causas; un 403 que persiste es YouTube rechazando la conexión. */
+internal fun playbackIssueOf(error: Throwable): PlaybackIssue {
+    for (it in generateSequence(error) { e -> e.cause?.takeIf { cause -> cause !== e } }) {
+        when {
+            it is SongUnavailableException -> return it.issue
+            it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 403 -> return PlaybackIssue.BLOCKED
+            it is UnknownHostException || it is ConnectException || it is SocketTimeoutException -> return PlaybackIssue.OFFLINE
+        }
+    }
+    return PlaybackIssue.UNKNOWN
 }
 
 /**
