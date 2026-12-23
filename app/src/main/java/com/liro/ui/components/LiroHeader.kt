@@ -68,8 +68,8 @@ import com.liro.ui.theme.LiroTheme
 
 /**
  * Cabecera: imagotipo, acceso a Ajustes y botón de tema (Sol en oscuro, Luna en claro).
- * Con algo marcado (Biblioteca o Buscar) entra delante de Ajustes el ⋮ de la selección. En Biblioteca, si no, el botón
- * de crear carpeta;
+ * Con algo marcado (Biblioteca o Buscar) entra delante de Ajustes el ⋮ de la selección. Si no, el botón propio
+ * de la pestaña (filtrar en Buscar, crear carpeta o lista en Biblioteca y Favoritos);
  * dentro de una carpeta, el imagotipo se funde a ← y su nombre. La barra de Buscar va debajo, en su pantalla.
  */
 @Composable
@@ -84,8 +84,9 @@ fun LiroHeader(
     selectionTone: ConfirmTone = ConfirmTone.Danger,
     selectionArmed: Boolean = false,
     onSelectionAction: () -> Unit = {},
-    showCreateFolder: Boolean = false,
-    createFolderMenu: @Composable () -> Unit = {},
+    /** Botón propio de la pestaña, a la izquierda de Ajustes: filtrar (Buscar), crear carpeta o lista. */
+    showTabAction: Boolean = false,
+    tabAction: @Composable () -> Unit = {},
     moveTargets: List<MoveTarget> = emptyList(),
     onMoveTo: (Long) -> Unit = {},
     /** "Mover a" (carpetas) o "Añadir a" (listas). null = el de la hoja. */
@@ -133,13 +134,13 @@ fun LiroHeader(
                 }
             }
         }
-        // Biblioteca: crear carpeta a la izquierda de Ajustes. Seleccionando cede su sitio al ⋮ (los dos se despliegan a la vez).
+        // El botón de la pestaña, a la izquierda de Ajustes. Seleccionando cede su sitio al ⋮ (los dos se despliegan a la vez).
         AnimatedVisibility(
-            visible = showCreateFolder && !showSelectionMenu,
+            visible = showTabAction && !showSelectionMenu,
             enter = fadeIn(tween(300)) + expandHorizontally(tween(300, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(250)) + shrinkHorizontally(tween(300, easing = FastOutSlowInEasing)),
         ) {
-            createFolderMenu()
+            tabAction()
         }
         // Con algo marcado: el ⋮ entra a la izquierda de Ajustes y los desplaza.
         AnimatedVisibility(

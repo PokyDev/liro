@@ -25,3 +25,26 @@ data class Song(
     /** Lo que se pinta en el detalle y la notificación. */
     val shownArtwork: String? get() = localArtwork ?: artworkUrl ?: thumbnailUrl
 }
+
+/**
+ * YouTube Music sirve la portada cuadrada a 60–120 px (`…=w120-h120-l90-rj`); el mismo archivo existe a otro tamaño
+ * cambiando esos parámetros. Otras URLs pasan tal cual.
+ */
+internal fun resizeArtwork(url: String, px: Int): String = url.replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px")
+
+/**
+ * La versión de [url] para verla a [px]: las cuadradas, a ese tamaño (en escalones, para que la caché sirva en varios sitios); la
+ * miniatura de un video, a 1280×720, lo máximo que publica YouTube (y no en todos: puede dar 404). Lo pequeño pasa tal cual.
+ */
+internal fun hdArtwork(url: String, px: Int): String {
+    if (px <= THUMBNAIL_PX) return url
+    val id = VIDEO_THUMBNAIL.find(url)?.groupValues?.get(1)
+    return if (id != null) "https://i.ytimg.com/vi/$id/maxresdefault.jpg" else resizeArtwork(url, ARTWORK_STEPS.firstOrNull { it >= px } ?: ARTWORK_STEPS.last())
+}
+
+/** Miniatura de las filas: 56 dp en pantallas de hasta 4x. */
+internal const val THUMBNAIL_PX = 226
+/** Lo que se guarda al descargar: llena la pantalla de casi cualquier teléfono. */
+internal const val FULL_SCREEN_PX = 1600
+private val ARTWORK_STEPS = listOf(544, 1080, FULL_SCREEN_PX, 2400)
+private val VIDEO_THUMBNAIL = Regex("""i\.ytimg\.com/vi(?:_webp)?/([^/]+)/""")

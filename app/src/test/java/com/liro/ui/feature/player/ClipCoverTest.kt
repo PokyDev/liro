@@ -1,0 +1,20 @@
+package com.liro.ui.feature.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** El cuadro mide 100: un 16:9 se coloca a 100 × 56,25 y uno vertical a 56,25 × 100. */
+class ClipCoverTest {
+
+    @Test
+    fun `16 9 crece hasta llenar el alto`() = assertEquals(100f / 56.25f, clipCover(100f, 56.25f, 0f, 45f, 100f), 0.001f)
+
+    @Test
+    fun `con franjas de cine, llena la parte util`() = assertEquals(100f / (56.25f * 0.75f), clipCover(100f, 56.25f, 0.125f, 45f, 100f), 0.001f)
+
+    @Test
+    fun `vertical ya llena la pantalla, y crece para el cuadro entero`() {
+        assertEquals(1f, clipCover(56.25f, 100f, 0f, 45f, 100f), 0.001f)
+        assertEquals(100f / 56.25f, clipCover(56.25f, 100f, 0f, 100f, 100f), 0.001f)
+    }
+}

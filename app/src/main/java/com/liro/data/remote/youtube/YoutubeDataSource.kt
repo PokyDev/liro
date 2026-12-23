@@ -1,8 +1,13 @@
 package com.liro.data.remote.youtube
 
+import android.media.MediaCodecList
+import android.os.Build
 import com.liro.model.CommunityPlaylist
 import com.liro.model.PlaybackIssue
+import com.liro.model.SearchFilter
 import com.liro.model.Song
+import com.liro.model.THUMBNAIL_PX
+import com.liro.model.resizeArtwork
 import com.liro.model.SongDetails
 import com.liro.model.SongPage
 import com.liro.model.SongUnavailableException
@@ -25,6 +30,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.util.Locale
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
@@ -57,11 +65,16 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
 
     private val service = ServiceList.YouTube
 
-    /** Busca en YouTube Music (solo canciones). Cada página trae ~20; [SongPage.next] pide la siguiente. */
-    suspend fun search(query: String): SongPage = withContext(Dispatchers.IO) {
+    /** Busca en YouTube Music canciones o videos musicales. Cada página trae ~20; [SongPage.next] pide la siguiente. */
+    suspend fun search(query: String, filter: SearchFilter): SongPage = withContext(Dispatchers.IO) {
         val handler = service.searchQHFactory.fromQuery(
             query,
-            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
+            listOf(
+                when (filter) {
+                    SearchFilter.MUSIC -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
+                    SearchFilter.VIDEO -> YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS
+                },
+            ),
             "",
         )
         val info = SearchInfo.getInfo(service, handler)
@@ -96,7 +109,14 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
             .maxByOrNull { it.averageBitrate }
             ?.content
             ?: throw SongUnavailableException(PlaybackIssue.UNAVAILABLE)
-        SongDetails(audioUrl = audioUrl, likeCount = info.likeCount, viewCount = info.viewCount)
+        val videoUrl = pickClip(
+            info.videoOnlyStreams
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+                // El lado corto: un video vertical de 1080p mide 1920 de alto.
+                .map { ClipFormat(it.content, codec = it.codec.orEmpty(), height = minOf(it.width, it.height)) },
+            vp9 = hardwareVp9,
+        )
+        SongDetails(audioUrl = audioUrl, likeCount = info.likeCount, viewCount = info.viewCount, videoUrl = videoUrl)
     }
 
     /** Otras subidas de [query] para cuando YouTube niega una: canciones y luego videos musicales (lyric, oficial…). */
@@ -174,6 +194,24 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
     }
 
     /**
+     * Cuáles de [ids] son videos musicales y cuáles la pista de audio. NewPipe no lo da y en un mix las dos llegan
+     * iguales: se pregunta a la cola de YouTube Music, que lo dice de varias a la vez. Las que no conoce no salen.
+     */
+    suspend fun getVideoKinds(ids: List<String>): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"$MUSIC_CLIENT_VERSION"}},""" +
+            """"videoIds":[${ids.joinToString(",") { "\"$it\"" }}]}"""
+        val request = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/music/get_queue?prettyPrint=false")
+            .header("Origin", "https://music.youtube.com")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("get_queue ${response.code}")
+            parseVideoKinds(response.body.string(), ids)
+        }
+    }
+
+    /**
      * Las canciones de listas de vídeos traen miniaturas de 336×188: estiradas en el detalle se ven borrosas. YouTube
      * publica la del vídeo a 1280×720 (`maxresdefault`), pero no en todos los vídeos: se comprueba antes de usarla.
      * Las comprobaciones van en paralelo: una página del mix trae ~25 canciones.
@@ -206,7 +244,7 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
     }
 
     private companion object {
-        const val THUMBNAIL_PX = 226 // fila de 56 dp en pantallas de hasta 4x
+        const val MUSIC_CLIENT_VERSION = "1.20260901.01.00"
         const val ARTWORK_PX = 544 // portada grande del detalle
         val VIDEO_THUMBNAIL = Regex("""i\.ytimg\.com/vi/([^/]+)/""")
         const val HD_ARTWORK = "maxresdefault.jpg"
@@ -214,12 +252,6 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
         const val GLOBAL_TOP_SONGS = "https://www.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i"
     }
 }
-
-/**
- * YouTube Music sirve la portada cuadrada a 60–120 px (`…=w120-h120-l90-rj`); el mismo archivo existe a otro tamaño
- * cambiando esos parámetros. Otras URLs pasan tal cual.
- */
-internal fun resizeArtwork(url: String, px: Int): String = url.replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px")
 
 /**
  * En las listas, YouTube resume las colaboraciones como «Shakira and 2 more», y algunos canales se llaman
@@ -239,6 +271,44 @@ private fun issueOf(e: Throwable): PlaybackIssue? = when (e) {
     is UnknownHostException, is SocketTimeoutException, is ConnectException -> PlaybackIssue.OFFLINE
     else -> e.cause?.takeIf { it !== e }?.let(::issueOf)
 }
+
+/** De la respuesta de `get_queue`: `ATV` es la pista de audio; clips, directos y subidas de usuarios son video. */
+internal fun parseVideoKinds(json: String, ids: Collection<String>): Map<String, Boolean> =
+    VIDEO_KIND.findAll(json).map { it.groupValues }
+        .filter { (_, id) -> id in ids } // cada canción puede traer también su clip, que no se pidió
+        .associate { (_, id, type) -> id to (type != "ATV") }
+
+private val VIDEO_KIND = Regex(
+    """"videoId":"([\w-]{11})"[^{}]*"watchEndpointMusicSupportedConfigs":\{"watchEndpointMusicConfig":\{[^}]*"musicVideoType":"MUSIC_VIDEO_TYPE_(\w+)"""",
+)
+
+internal data class ClipFormat(val url: String, val codec: String, val height: Int) {
+    val bytes: Long = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+}
+
+/**
+ * El video del clip: hasta 1080p, el mejor que no pase de 60 MB y, a igual calidad, el más ligero; si todos pasan (una hora de
+ * concierto), el más ligero. AVC lo decodifica el hardware de cualquier teléfono; VP9, el de casi todos ([vp9]), y a 1080p pesa
+ * la mitad: más o menos lo que AVC a 720p.
+ */
+internal fun pickClip(formats: List<ClipFormat>, vp9: Boolean): String? {
+    val small = formats.filter { it.height in 1..1080 }
+    val pool = small.filter { it.codec.startsWith("avc1") || (vp9 && it.codec == "vp9") }.ifEmpty { small }
+    return (
+        pool.filter { it.bytes <= MAX_CLIP_BYTES }.maxWithOrNull(compareBy({ it.height }, { -it.bytes }))
+            ?: pool.minByOrNull { it.bytes }
+        )?.url
+}
+
+/** Por software, 1080p iría a tirones en un teléfono modesto. */
+private val hardwareVp9: Boolean by lazy {
+    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+        !codec.isEncoder && codec.supportedTypes.any { it.equals("video/x-vnd.on2.vp9", ignoreCase = true) } &&
+            if (Build.VERSION.SDK_INT >= 29) codec.isHardwareAccelerated else !codec.name.startsWith("OMX.google.")
+    }
+}
+
+private const val MAX_CLIP_BYTES = 60L shl 20
 
 /** El id de 11 caracteres de una URL de YouTube o YT Music. */
 internal fun videoId(url: String): String? = Regex("""[?&]v=([\w-]{11})""").find(url)?.groupValues?.get(1)

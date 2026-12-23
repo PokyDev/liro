@@ -3,16 +3,22 @@ package com.liro.ui.components
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -40,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.model.PlaybackIssue
@@ -85,6 +93,9 @@ fun MiniPlayer(
     issue: PlaybackIssue? = null,
     recoveryStep: RecoveryStep? = null,
     retryAt: Long = 0,
+    /** Modo Video: la superficie del clip, que se funde sobre la miniatura cuando hay imagen ([clipAspect], ancho / alto). */
+    clip: (@Composable (Modifier) -> Unit)? = null,
+    clipAspect: Float? = null,
 ) {
     val failing = issue != null && recoveryStep != null
     // Minimizar y maximizar: el contenido se desvanece, la tarjeta cambia de medida (una sola animación, en un solo nodo)
@@ -125,10 +136,7 @@ fun MiniPlayer(
                         .semantics { if (shownCompact) contentDescription = song.title }
                         .padding(vertical = 4.dp),
                 ) {
-                    Artwork(
-                        url = song.shownThumbnail,
-                        modifier = Modifier.size(artworkSize).clip(RoundedCornerShape(12.dp)),
-                    )
+                    MiniArtwork(song.shownThumbnail, artworkSize, clip, clipAspect)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         if (!shownCompact) {
@@ -208,6 +216,36 @@ fun MiniPlayer(
                         ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, autoNext, onToggleAutoNext, enabled = canAutoNext)
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * La miniatura; con videoclip, su hueco se ensancha hasta la proporción del clip (como mucho 16:9) y se ve entero, sin
+ * recortar. Vertical o más ancho que 16:9: con franjas negras.
+ */
+@Composable
+private fun MiniArtwork(url: String?, height: Dp, clip: (@Composable (Modifier) -> Unit)?, aspect: Float?) {
+    val showing = clip != null && aspect != null
+    val shape = aspect ?: (16f / 9f)
+    val slotRatio = shape.coerceIn(1f, 16f / 9f)
+    val ratio by animateFloatAsState(
+        if (showing) slotRatio else 1f,
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "miniClipRatio",
+    )
+    val clipAlpha by animateFloatAsState(if (showing) 1f else 0f, tween(FADE_IN_MS), label = "miniClip")
+    Box(Modifier.size(height * ratio, height).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Artwork(url = url, modifier = Modifier.fillMaxSize())
+        if (clip != null) {
+            // A su medida final desde el principio: el hueco lo descubre al ensancharse, sin volver a medir el video.
+            val slotWidth = height * slotRatio
+            Box(
+                Modifier.requiredSize(slotWidth, height).graphicsLayer { alpha = clipAlpha }.background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                clip(if (shape >= slotRatio) Modifier.size(slotWidth, slotWidth / shape) else Modifier.size(height * shape, height))
             }
         }
     }

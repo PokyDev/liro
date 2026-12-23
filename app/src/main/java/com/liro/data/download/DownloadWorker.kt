@@ -7,9 +7,7 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
-import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -19,23 +17,22 @@ import com.liro.R
 import com.liro.data.local.db.dao.SongDao
 import com.liro.data.local.db.entity.SongEntity
 import com.liro.data.remote.youtube.YoutubeDataSource
-import com.liro.data.remote.youtube.youtubeMediaDataSourceFactory
+import com.liro.model.FULL_SCREEN_PX
+import com.liro.model.hdArtwork
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import kotlin.coroutines.coroutineContext
 
 /**
  * Descarga una canción a filesDir/songs: el audio original (sin convertir) y su portada, y la registra en Room.
- * El audio se pide igual que lo pide el reproductor (youtubeMediaDataSourceFactory): así YouTube no responde 403.
+ * El audio se pide igual que lo pide el reproductor ([downloadStream]): así YouTube no responde 403.
  */
 @OptIn(UnstableApi::class)
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -65,7 +62,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 deps.youtube().getDetails(url).also { downloadAudio(it.audioUrl, part) }
             }
             check(part.renameTo(audio)) { "No se pudo guardar $audio" }
-            val artwork = downloadArtwork(inputData.getString(KEY_ARTWORK) ?: inputData.getString(KEY_THUMBNAIL), File(dir, "$id.jpg"))
+            // La mejor que exista: sin internet es la única que hay para llenar la pantalla.
+            val artwork = listOfNotNull(inputData.getString(KEY_ARTWORK), inputData.getString(KEY_THUMBNAIL))
+                .flatMap { listOf(hdArtwork(it, FULL_SCREEN_PX), it) }
+                .distinct()
+                .firstNotNullOfOrNull { downloadArtwork(it, File(dir, "$id.jpg")) }
             deps.songDao().insert(
                 SongEntity(
                     url = url,
@@ -91,55 +92,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    /**
-     * Pedido entero, googlevideo entrega el audio al ritmo de reproducción (5 min de canción = 5 min de descarga).
-     * Por tramos (`range=` en la URL, como yt-dlp y NewPipe) cada uno llega a velocidad completa.
-     * El tamaño total viene en `clen`; si la URL no lo trae, se pide de una vez.
-     */
-    private suspend fun downloadAudio(audioUrl: String, target: File) {
-        val source = youtubeMediaDataSourceFactory(applicationContext).createDataSource() // una sola: `rn` sigue contando
-        val total = audioUrl.toUri().getQueryParameter("clen")?.toLongOrNull()
-        val buffer = ByteArray(64 * 1024)
-        var read = 0L
-        var lastReport = 0L
-
-        // Copia una petición entera al archivo.
-        suspend fun copy(spec: DataSpec, out: java.io.OutputStream) = try {
-            val length = source.open(spec)
-            while (true) {
-                coroutineContext.ensureActive()
-                val n = source.read(buffer, 0, buffer.size)
-                if (n == C.RESULT_END_OF_INPUT) break
-                out.write(buffer, 0, n)
-                read += n
-                val now = System.currentTimeMillis()
-                if (now - lastReport >= PROGRESS_INTERVAL_MS) {
-                    lastReport = now
-                    val size = total ?: length.takeIf { it != C.LENGTH_UNSET.toLong() }
-                    setProgress(workDataOf(KEY_PROGRESS to (size?.let { read.toFloat() / it } ?: -1f)))
-                }
-            }
-        } finally {
-            source.close()
-        }
-
-        target.outputStream().use { out ->
-            if (total == null) {
-                copy(DataSpec(audioUrl.toUri()), out)
-                return@use
-            }
-            while (read < total) {
-                val before = read
-                val end = minOf(read + CHUNK_BYTES, total) - 1
-                copy(DataSpec("$audioUrl&range=$read-$end".toUri()), out)
-                check(read > before) { "Tramo vacío en $read de $total" } // sin esto, un servidor mudo daría un bucle infinito
-            }
-        }
-    }
+    private suspend fun downloadAudio(audioUrl: String, target: File) =
+        downloadStream(applicationContext, audioUrl, target) { setProgress(workDataOf(KEY_PROGRESS to (it ?: -1f))) }
 
     /** La portada no es imprescindible: si falla, la canción se guarda con la URL remota. */
-    private fun downloadArtwork(url: String?, target: File): File? = runCatching {
-        val request = Request.Builder().url(url ?: return null).build()
+    private fun downloadArtwork(url: String, target: File): File? = runCatching {
+        val request = Request.Builder().url(url).build()
         deps.okHttpClient().newCall(request).execute().use { response ->
             check(response.isSuccessful)
             target.outputStream().use { response.body.byteStream().copyTo(it) }
@@ -177,9 +135,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         private const val CHANNEL_ID = "downloads"
         private const val NOTIFICATION_ID = 2
-        private const val PROGRESS_INTERVAL_MS = 250L
-        /** Tamaño de cada tramo. Pequeño para no rebasar la ráfaga que googlevideo sirve sin limitar. */
-        private const val CHUNK_BYTES = 1L shl 20
 
         fun songsDir(context: Context) = File(context.filesDir, "songs")
 

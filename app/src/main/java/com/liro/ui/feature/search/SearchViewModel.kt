@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
 import com.liro.data.repository.SongRepository
+import com.liro.model.SearchFilter
 import com.liro.model.Song
 import com.liro.model.SongPage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -51,19 +52,21 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch { listening.recent.collect { recent -> updateHome { it.copy(recent = recent) } } }
         viewModelScope.launch { listening.favorites.collect { favorites -> updateHome { it.copy(favorites = favorites) } } }
         viewModelScope.launch { settings.recentSearches.collect { recent -> _uiState.update { it.copy(recentSearches = recent) } } }
+        viewModelScope.launch { settings.searchFilters.collect { filters -> _uiState.update { it.copy(filters = filters) } } }
         viewModelScope.launch {
             val query = _uiState.map { it.query.trim() }
                 .distinctUntilChanged()
                 .debounce { if (it.length < MIN_QUERY_LENGTH) 0L else DEBOUNCE_MS }
-            // collectLatest cancela la búsqueda anterior si llega otra query.
-            combine(query, retries) { q, _ -> q }.collectLatest { q ->
+            val filters = _uiState.map { it.filters }.distinctUntilChanged()
+            // collectLatest cancela la búsqueda anterior si llega otra query u otro filtro.
+            combine(query, retries, filters) { q, _, f -> q to f }.collectLatest { (q, f) ->
                 loadMoreJob?.cancel()
                 if (q.length < MIN_QUERY_LENGTH) {
                     return@collectLatest _uiState.update { it.copy(results = SearchResults.Idle, searchedQuery = "") }
                 }
                 _uiState.update { it.copy(results = SearchResults.Loading, searchedQuery = q) }
                 val results = try {
-                    val page = repository.search(q)
+                    val page = repository.search(q, f)
                     buffer = page.songs
                     next = page.next
                     visible = minOf(PAGE_SIZE, buffer.size)
@@ -95,6 +98,11 @@ class SearchViewModel @Inject constructor(
     fun onSaveSearch() {
         val q = _uiState.value.query.trim()
         if (q.length >= MIN_QUERY_LENGTH) viewModelScope.launch { settings.addRecentSearch(q) }
+    }
+
+    /** Enciende o apaga un filtro; lo buscado se repite con lo elegido, que se recuerda. */
+    fun onToggleFilter(filter: SearchFilter) {
+        viewModelScope.launch { settings.toggleSearchFilter(filter) }
     }
 
     fun onRetry() = retries.update { it + 1 }

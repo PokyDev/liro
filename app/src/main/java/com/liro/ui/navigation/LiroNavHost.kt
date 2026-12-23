@@ -1,6 +1,7 @@
 package com.liro.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -54,6 +55,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.sign
@@ -68,12 +70,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liro.R
 import com.liro.model.Folder
 import com.liro.model.Song
+import com.liro.ui.components.ClipHost
+import com.liro.ui.components.ClipSurface
+import com.liro.ui.components.clipHostOf
 import com.liro.ui.components.DismissOnTapState
 import com.liro.ui.components.LiroHeader
 import com.liro.ui.components.LocalDismissOnTap
 import com.liro.ui.components.dismissOnTap
 import com.liro.ui.components.LocalMiniPlayerInset
 import com.liro.ui.components.LocalNowPlaying
+import com.liro.ui.components.LocalSongKinds
+import com.liro.ui.components.SongKinds
+import com.liro.ui.components.SongKindsViewModel
 import com.liro.ui.components.NowPlaying
 import com.liro.ui.components.MiniPlayer
 import com.liro.ui.components.FavoriteButton
@@ -103,6 +111,7 @@ import com.liro.ui.feature.player.MixSheetState
 import com.liro.ui.feature.player.PlayerRoute
 import com.liro.ui.feature.player.PlayerUiState
 import com.liro.ui.feature.player.PlayerViewModel
+import com.liro.ui.feature.search.SearchFilterButton
 import com.liro.ui.feature.search.SearchResults
 import com.liro.ui.feature.search.SearchScreen
 import com.liro.ui.feature.search.SearchViewModel
@@ -148,6 +157,10 @@ fun LiroNavHost(
     val nowPlaying = remember {
         derivedStateOf { playerState.value.let { NowPlaying(it.song?.url, it.isPlaying || it.isLoading) } }
     }
+    // Sin `by`: cada fila lee si la suya es video; saber de otra no recompone las listas.
+    val kindsViewModel: SongKindsViewModel = hiltViewModel()
+    val videoUrls = kindsViewModel.videoUrls.collectAsStateWithLifecycle()
+    val songKinds = remember(kindsViewModel) { SongKinds(videoUrls, kindsViewModel::onShown) }
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val libraryState = libraryViewModel.uiState.collectAsStateWithLifecycle()
     val library by libraryState
@@ -165,9 +178,9 @@ fun LiroNavHost(
     val onHomeTab = selectedTab == Tab.HOME.ordinal
     val onLibraryTab = selectedTab == Tab.LIBRARY.ordinal
     val onFavoritesTab = selectedTab == Tab.FAVORITES.ordinal
-    // Botón de crear del header: se recuerda fuera de esas pestañas para que la salida se desvanezca con su propio icono.
-    var createIsPlaylist by remember { mutableStateOf(false) }
-    if (onLibraryTab) createIsPlaylist = false else if (onFavoritesTab) createIsPlaylist = true
+    // De qué pestaña es el botón del header: se recuerda en Inicio, que no tiene, para que salga con su propio icono.
+    var actionTab by remember { mutableStateOf(Tab.SEARCH) }
+    if (!onHomeTab) actionTab = Tab.entries[selectedTab]
     // Inicio y Buscar marcan para descargar; la Biblioteca, para mover o eliminar.
     val downloadSelecting = (onHomeTab && home.isSelecting) || (onSearchTab && search.isSelecting)
 
@@ -268,6 +281,19 @@ fun LiroNavHost(
     // deshace y, ya en el reproductor, lo minimiza como antes.
     val mixSheet = remember { MixSheetState(scope, dismissVelocity) }
     mixSheet.stepPx = sheetHeight / 2f
+    val clipHost = remember { { clipHostOf(playerShown.value, mixSheet.value) } }
+    // Hora, batería y botones del sistema: claros sobre el reproductor a pantalla llena; si no, según el tema de la app, que
+    // puede no ser el del sistema.
+    val lightBars by remember(darkTheme) {
+        derivedStateOf { !darkTheme && !(hasSong && playerShown.value > 0.5f && mixSheet.value < 0.5f) }
+    }
+    val window = LocalActivity.current?.window
+    LaunchedEffect(window, lightBars) {
+        if (window != null) WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = lightBars
+            isAppearanceLightNavigationBars = lightBars
+        }
+    }
     // Después del de showPlayer, para ganarle: Back baja un ancla (lista → portada → reproductor) antes de minimizar.
     BackHandler(enabled = showPlayer && mixSheet.target > 0) { mixSheet.animateTo(mixSheet.target - 1) }
     val detailDrag = rememberDraggableState { delta ->
@@ -281,7 +307,7 @@ fun LiroNavHost(
         }
     }
     // Fuera del Box: llega a las pestañas y también a la lista del mix del detalle.
-    CompositionLocalProvider(LocalNowPlaying provides nowPlaying) {
+    CompositionLocalProvider(LocalNowPlaying provides nowPlaying, LocalSongKinds provides songKinds) {
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalDismissOnTap provides dismissOnTap, LocalMiniPlayerInset provides miniPlayerInset) {
         Scaffold(
@@ -355,12 +381,13 @@ fun LiroNavHost(
                         folderBackModifier = Modifier.onGloballyPositioned { if (onLibraryTab) libraryDrag.backBounds = it.boundsInRoot() },
                         folderBackProgress = { if (onLibraryTab) libraryDrag.backProgress.value else 0f },
                         // Las listas no se anidan: "Nueva lista" solo fuera de una.
-                        showCreateFolder = onLibraryTab || (onFavoritesTab && favorites.currentPlaylist == null),
-                        // Biblioteca ⇄ Favoritos: el botón sigue visible y solo cambia el icono, con fundido cruzado.
-                        createFolderMenu = {
-                            Crossfade(createIsPlaylist, animationSpec = tween(300), label = "createButton") { isPlaylist ->
-                                if (isPlaylist) {
-                                    CreateNameButton(
+                        showTabAction = onSearchTab || onLibraryTab || (onFavoritesTab && favorites.currentPlaylist == null),
+                        // Entre Buscar, Biblioteca y Favoritos el botón sigue visible y solo cambia el icono, con fundido cruzado.
+                        tabAction = {
+                            Crossfade(actionTab, animationSpec = tween(300), label = "tabAction") { tab ->
+                                when (tab) {
+                                    Tab.SEARCH -> SearchFilterButton(search.filters, searchViewModel::onToggleFilter)
+                                    Tab.FAVORITES -> CreateNameButton(
                                         icon = R.drawable.ic_create_playlist,
                                         title = stringResource(R.string.playlist_create_open),
                                         hint = stringResource(R.string.playlist_name_hint),
@@ -373,8 +400,7 @@ fun LiroNavHost(
                                         onCreateClick = favoritesViewModel::onCreatePlaylistClick,
                                         onDismiss = favoritesViewModel::onCreateMenuDismiss,
                                     )
-                                } else {
-                                    CreateNameButton(
+                                    else -> CreateNameButton(
                                         icon = R.drawable.ic_create_folder,
                                         title = stringResource(R.string.folder_create_open),
                                         hint = stringResource(R.string.folder_name_hint),
@@ -570,7 +596,7 @@ fun LiroNavHost(
                 // Ondas y posición cambian decenas de veces por segundo: solo las leen las ondas y la barra (lambdas). El resto
                 // del estado, que cambia poco, se congela mientras el detalle lo tapa.
                 val shown = remember { arrayOf(PlayerUiState()) }
-                val controls by remember { derivedStateOf { playerState.value.copy(levels = emptyList(), positionMs = 0) } }
+                val controls by remember { derivedStateOf { playerState.value.copy(levels = emptyList(), positionMs = 0, clipProgress = null) } }
                 // Fijo sobre la barra y por encima del contenido, que sigue debajo: al cerrarse solo se desvanece.
                 Box(
                     Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { navBarHeight.toDp() }),
@@ -620,6 +646,12 @@ fun LiroNavHost(
                                 onToggleAutoNext = playerViewModel::onToggleAutoNext,
                                 onToggleCompact = playerViewModel::onToggleMiniCompact,
                                 onClose = playerViewModel::onClose,
+                                clip = if (player.clipWanted) {
+                                    { ClipSurface({ clipHost() == ClipHost.MINI }, playerViewModel::attachClip, playerViewModel::detachClip, it) }
+                                } else {
+                                    null
+                                },
+                                clipAspect = player.clipAspect,
                             )
                         }
                     }
@@ -674,6 +706,7 @@ fun LiroNavHost(
         ) {
             PlayerRoute(
                 visible = { showPlayer },
+                clipHost = clipHost,
                 viewModel = playerViewModel,
                 mixSheet = mixSheet,
                 darkTheme = darkTheme,

@@ -1,12 +1,18 @@
 package com.liro.ui.feature.player
 
+import android.os.SystemClock
+import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import com.liro.data.repository.ClipRepository
 import com.liro.data.repository.MixRepository
 import com.liro.data.repository.SettingsRepository
+import com.liro.model.ClipStatus
 import com.liro.model.MiniPlayerLayout
 import com.liro.model.Song
 import com.liro.model.SongPage
+import com.liro.player.ClipPlayer
 import com.liro.player.PlaybackMode
 import com.liro.player.PlaybackState
 import com.liro.player.PlayerConnection
@@ -36,6 +42,8 @@ class PlayerViewModel @Inject constructor(
     private val connection: PlayerConnection,
     private val settings: SettingsRepository,
     private val mixes: MixRepository,
+    private val clips: ClipRepository,
+    private val clipPlayer: ClipPlayer,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -46,6 +54,12 @@ class PlayerViewModel @Inject constructor(
     private var mixNext: (suspend () -> SongPage)? = null
     /** La semilla del mix que este ViewModel ya armó: si la app se cerró, el de la cola se rehace una vez. */
     private var mixFor: String? = null
+
+    private val videoMode = MutableStateFlow(false)
+    private val clipNotice = MutableStateFlow<ClipNotice?>(null)
+    private val appVisible = MutableStateFlow(false)
+    private val detailVisible = MutableStateFlow(false)
+    private var lastVideoClick = 0L
 
     init {
         // Cerca del final del mix se piden más canciones: el mix no se acaba.
@@ -89,6 +103,7 @@ class PlayerViewModel @Inject constructor(
                 }
             }.collect {}
         }
+        observeClip()
         // La posición se consulta solo mientras suena y la app la muestra: en pausa, sin canción o en segundo plano no se
         // mueve, y despertar el hilo principal 5 veces por segundo para nada gasta batería y frames.
         viewModelScope.launch {
@@ -105,6 +120,80 @@ class PlayerViewModel @Inject constructor(
                 }
         }
     }
+
+    private fun observeClip() {
+        viewModelScope.launch {
+            combine(clips.state, clips.online, videoMode, clipNotice, clipPlayer.aspect) { clip, online, video, notice, aspect ->
+                _uiState.update {
+                    it.copy(
+                        clipButton = clipButtonOf(clip, online, notice != null),
+                        clipProgress = (clip?.status as? ClipStatus.Loading)?.progress,
+                        clipReady = clip?.status is ClipStatus.Ready,
+                        clipLetterbox = (clip?.status as? ClipStatus.Ready)?.letterbox ?: 0f,
+                        videoMode = video,
+                        clipAspect = aspect,
+                        clipNotice = notice,
+                    )
+                }
+            }.collect {}
+        }
+        viewModelScope.launch {
+            var song: String? = null
+            clips.state.collectLatest { clip ->
+                clipNotice.value = null
+                // El modo Video pasa de una canción a otra; una descargada empieza en audio para no gastar datos sin pedirlo.
+                if (clip != null && clip.songUrl != song && clip.downloaded) videoMode.value = false
+                song = clip?.songUrl
+                val failed = clip?.status as? ClipStatus.Failed ?: return@collectLatest
+                if (!videoMode.value) return@collectLatest // falló la precarga: nadie había pedido verlo
+                clipNotice.value = ClipNotice(failed.error, SystemClock.elapsedRealtime() + CLIP_NOTICE_MS)
+                delay(CLIP_NOTICE_MS)
+                videoMode.value = false
+                clipNotice.value = null
+            }
+        }
+        // Con el detalle a la vista el video corre siempre, aunque lo tape la portada: por eso alternar es inmediato. Con solo
+        // el mini-player, únicamente en modo Video.
+        viewModelScope.launch {
+            combine(clips.state, appVisible, detailVisible, videoMode) { clip, app, detail, video ->
+                clip?.takeIf { app && (detail || video) && it.status is ClipStatus.Ready }
+            }
+                .distinctUntilChanged()
+                .collectLatest { clip ->
+                    val file = (clip?.status as? ClipStatus.Ready)?.file ?: return@collectLatest
+                    try {
+                        clipPlayer.follow(file, isPlaying = { connection.state.value.isPlaying }, positionMs = { connection.positionMs })
+                    } catch (_: PlaybackException) {
+                        clips.discard(clip.songUrl)
+                    }
+                }
+        }
+    }
+
+    /** Elige videoclip o portada. La primera vez en una descargada, o tras un fallo, antes hay que bajarlo. */
+    fun onVideoModeSelected(video: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (video == videoMode.value || now - lastVideoClick < VIDEO_CLICK_GAP_MS) return
+        val state = _uiState.value
+        // Mientras baja se puede volver a audio, pero no pedir el video.
+        if (state.clipButton != ClipButtonState.AVAILABLE && (video || state.clipButton != ClipButtonState.LOADING)) return
+        lastVideoClick = now
+        videoMode.value = video
+        if (video && !state.clipReady) clips.load()
+    }
+
+    /** Fuera de pantalla no se decodifica video. */
+    fun onAppVisible(visible: Boolean) {
+        appVisible.value = visible
+    }
+
+    fun onDetailVisible(visible: Boolean) {
+        detailVisible.value = visible
+    }
+
+    fun attachClip(view: TextureView) = clipPlayer.attach(view)
+
+    fun detachClip(view: TextureView) = clipPlayer.detach(view)
 
     /**
      * Toca una canción: suena ya y su mix pasa a ser la cola en cuanto llega. [local] son las canciones de la carpeta
@@ -190,10 +279,15 @@ class PlayerViewModel @Inject constructor(
     fun onClose() = connection.close()
 
     // La app se cierra: el mix sigue en el servicio.
-    override fun onCleared() = connection.release()
+    override fun onCleared() {
+        connection.release()
+        clipPlayer.release()
+    }
 
     private companion object {
         /** Canciones que faltan para el final del mix cuando se piden más. */
         const val LOAD_AHEAD = 3
+        /** Lo que dura el fundido: los toques de más se ignoran. */
+        const val VIDEO_CLICK_GAP_MS = 300L
     }
 }

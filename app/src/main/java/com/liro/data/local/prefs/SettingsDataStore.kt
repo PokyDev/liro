@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
 /** Un único archivo de ajustes por proceso: DataStore exige una sola instancia por archivo. */
@@ -27,6 +28,9 @@ object SettingsKeys {
 
     /** Búsquedas recientes, la más nueva primero, separadas por saltos de línea (una query no los tiene). */
     val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+
+    /** Qué muestra Buscar: nombres de [com.liro.model.SearchFilter]. */
+    val SEARCH_FILTERS = stringSetPreferencesKey("search_filters")
 
     /** Versión que Liro descargó y mandó al instalador: si al arrancar es la instalada, se anuncia el éxito. */
     val PENDING_UPDATE_VERSION = stringPreferencesKey("pending_update_version")

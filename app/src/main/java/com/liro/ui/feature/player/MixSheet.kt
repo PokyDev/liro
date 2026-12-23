@@ -29,7 +29,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -44,6 +47,7 @@ import com.liro.model.Song
 import com.liro.ui.components.SongItem
 import com.liro.ui.components.SongListPlaceholder
 import com.liro.ui.components.highlighted
+import com.liro.ui.theme.ImmersiveTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -153,39 +157,56 @@ fun MixSheet(
     onOpen: () -> Unit,
     onSongClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** El borde asoma sobre la imagen a pantalla llena: textos claros en los dos temas. */
+    immersive: Boolean = false,
+    /** 0: transparente sobre la imagen; 1: con su color y la lista a la vista. */
+    cover: () -> Float = { 1f },
+    /** Se funde al cambiar de [immersive]. */
+    edgeAlpha: () -> Float = { 1f },
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
-    Column(
-        // Sin esquinas redondeadas: recta como el mini-player.
-        modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        val title = seedTitle?.let { highlighted(stringResource(R.string.player_mix_title, "\u0000"), it) }
-            ?: AnnotatedString(stringResource(R.string.player_mix_next))
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(MixPeekHeight)
-                .clickable(onClickLabel = stringResource(R.string.player_mix_open), onClick = onOpen),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier
-                    .size(width = 32.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
+    val color = MaterialTheme.colorScheme.surfaceContainerLow
+    // Sin esquinas redondeadas: recta como el mini-player.
+    Column(modifier.drawBehind { drawRect(color, alpha = cover()) }) {
+        ImmersiveTheme(immersive) { MixSheetEdge(seedTitle, onOpen, Modifier.graphicsLayer { alpha = edgeAlpha() }) }
+        if (showList) {
+            // Sin capa aparte mientras se funde: la lista ocupa media pantalla.
+            val fade = Modifier.graphicsLayer {
+                alpha = cover()
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            Box(fade) { MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick, favorite) }
         }
-        if (showList) MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick, favorite)
+    }
+}
+
+@Composable
+private fun MixSheetEdge(seedTitle: String?, onOpen: () -> Unit, modifier: Modifier) {
+    val title = seedTitle?.let { highlighted(stringResource(R.string.player_mix_title, "\u0000"), it) }
+        ?: AnnotatedString(stringResource(R.string.player_mix_next))
+    Column(
+        modifier
+            .fillMaxWidth()
+            .height(MixPeekHeight)
+            .clickable(onClickLabel = stringResource(R.string.player_mix_open), onClick = onOpen),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier
+                .size(width = 32.dp, height = 4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
     }
 }
 

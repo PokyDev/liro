@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saber si hay internet antes de ofrecer el videoclip de una canción descargada. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- La música sigue con la app cerrada: servicio en primer plano de reproducción multimedia. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

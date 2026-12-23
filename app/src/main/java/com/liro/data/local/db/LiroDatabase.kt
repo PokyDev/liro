@@ -14,11 +14,13 @@ import com.liro.data.local.db.entity.PlaylistEntity
 import com.liro.data.local.db.entity.PlaylistSongEntity
 import com.liro.data.local.db.dao.SongDao
 import com.liro.data.local.db.entity.PlayEntity
+import com.liro.data.local.db.dao.SongKindDao
 import com.liro.data.local.db.entity.SongEntity
+import com.liro.data.local.db.entity.SongKindEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class],
-    version = 8,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, SongKindEntity::class],
+    version = 9,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
@@ -27,8 +29,16 @@ abstract class LiroDatabase : RoomDatabase() {
     abstract fun folderDao(): FolderDao
     abstract fun favoriteDao(): FavoriteDao
     abstract fun playlistDao(): PlaylistDao
+    abstract fun songKindDao(): SongKindDao
 
     companion object {
+        /** v9: qué canciones son videos musicales. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `song_kinds` (`url` TEXT NOT NULL, `isVideo` INTEGER NOT NULL, PRIMARY KEY(`url`))")
+            }
+        }
+
         /** v8: listas de reproducción de favoritas. */
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -139,7 +139,8 @@ fun SearchBar(
                             val fit = if (rest == null) Modifier else with(density) {
                                 Modifier.widthIn(max = measurer.measure(field.text, textStyle).size.width.toDp() + 2.dp)
                             }
-                            Box(Modifier.weight(1f, fill = false).then(fit), contentAlignment = Alignment.CenterStart) {
+                            // Sin peso: la Row mide primero lo escrito, que siempre se ve; el gris se lleva solo lo que sobra.
+                            Box(fit, contentAlignment = Alignment.CenterStart) {
                                 if (field.text.isEmpty()) {
                                     Text(hint, style = textStyle, color = hintColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -154,6 +155,7 @@ fun SearchBar(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
+                                        .weight(1f, fill = false)
                                         .clickable(onClickLabel = completeLabel) { setText(completion!!) }
                                         .fillMaxHeight()
                                         .wrapContentHeight(Alignment.CenterVertically),

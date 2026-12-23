@@ -88,6 +88,17 @@ private val LightColorScheme = lightColorScheme(
     surfaceContainerHighest = CloudHighest,
 )
 
+// Sobre una portada o un video, que pueden ser de cualquier color.
+private val ImmersiveColorScheme = DarkColorScheme.copy(onSurfaceVariant = SlateLight)
+
+/** El reproductor a pantalla llena es oscuro en los dos temas; con [immersive] a false, el tema de la app. */
+@Composable
+fun ImmersiveTheme(immersive: Boolean, content: @Composable () -> Unit) = MaterialTheme(
+    colorScheme = if (immersive) ImmersiveColorScheme else MaterialTheme.colorScheme,
+    typography = MaterialTheme.typography,
+    content = content,
+)
+
 /**
  * Sin Dynamic Color: la app se ve igual en todos los dispositivos. Oscuro por defecto hasta que exista el ajuste de tema (DataStore).
  * Cambio de tema: se captura la pantalla con el tema anterior, se aplica el nuevo una sola vez y la captura se desvanece encima.

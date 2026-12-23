@@ -34,8 +34,10 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.liro.MainActivity
 import com.liro.R
+import com.liro.data.repository.ClipRepository
 import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
+import com.liro.data.repository.SongKindRepository
 import com.liro.model.PlaybackIssue
 import com.liro.model.RETRY_DELAY_MS
 import com.liro.model.RecoveryStep
@@ -43,8 +45,10 @@ import com.liro.model.SongUnavailableException
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -64,6 +68,8 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var resolver: StreamResolver
     @Inject lateinit var listening: ListeningRepository
     @Inject lateinit var settings: SettingsRepository
+    @Inject lateinit var kinds: SongKindRepository
+    @Inject lateinit var clips: ClipRepository
 
     private lateinit var exoPlayer: ExoPlayer
     private val handler = Handler(Looper.getMainLooper())
@@ -79,6 +85,9 @@ class PlaybackService : MediaSessionService() {
     private var retried403: String? = null
     /** La canción que no suena y en qué paso va su recuperación; null si todo suena. */
     private var recovery: Recovery? = null
+    /** Canción cuyo videoclip ya se preparó. */
+    private var clipFor: String? = null
+    private var clipJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -113,6 +122,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         handler.removeCallbacks(countPlay)
         handler.removeCallbacks(retry)
+        clearClip()
         scope.cancel()
         session?.run {
             player.release()
@@ -280,6 +290,30 @@ class PlaybackService : MediaSessionService() {
             Futures.immediateFuture(mediaItems.map { it.buildUpon().setUri(it.mediaId).build() }.toMutableList())
     }
 
+    /**
+     * El videoclip baja cuando el audio ya suena, para no quitarle red. Aquí y no en la UI: así está listo al abrir el
+     * detalle aunque la app estuviera cerrada. Solo canciones Video, y nunca el de otra subida.
+     */
+    private fun prepareClip() {
+        val url = exoPlayer.currentMediaItem?.mediaId ?: return
+        val details = resolver.details.value[url]
+        if (details?.alternative == true) return clearClip()
+        if (clipFor == url) return
+        clearClip()
+        clipFor = url
+        clipJob = scope.launch(Dispatchers.Main) {
+            kinds.resolve(listOf(url))
+            kinds.videoUrls.first { url in it } // sin red puede saberse más tarde
+            clips.prepare(url, details?.videoUrl, downloaded = details?.audioUrl?.startsWith("file:") == true)
+        }
+    }
+
+    private fun clearClip() {
+        clipJob?.cancel()
+        clipFor = null
+        clips.clear()
+    }
+
     /** Las escuchas ("Escuchadas últimamente") se cuentan aquí, no en la UI: así valen también con la app cerrada. */
     private fun scheduleCount() {
         handler.removeCallbacks(countPlay)
@@ -319,13 +353,17 @@ class PlaybackService : MediaSessionService() {
         // También con Repetir: cada vuelta es otra escucha.
         // Cargó (aunque esté en pausa): la recuperación terminó bien.
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) setRecovery(null)
+            if (playbackState != Player.STATE_READY) return
+            setRecovery(null)
+            prepareClip()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             ended = false
             setRecovery(null)
             restartCount()
+            if (mediaItem?.mediaId != clipFor) clearClip()
+            if (exoPlayer.playbackState == Player.STATE_READY) prepareClip() // sin pausa entre canciones no hay otro aviso
         }
 
         /**

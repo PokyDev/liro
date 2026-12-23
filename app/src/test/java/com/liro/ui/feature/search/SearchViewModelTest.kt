@@ -2,16 +2,20 @@ package com.liro.ui.feature.search
 
 import com.liro.data.remote.youtube.YoutubeDataSource
 import com.liro.data.local.db.dao.PlayDao
+import com.liro.data.local.db.dao.SongKindDao
 import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
+import com.liro.data.repository.SongKindRepository
 import com.liro.data.repository.SongRepository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.liro.model.Artist
 import com.liro.model.ListeningFavorites
+import com.liro.model.SearchFilter
 import com.liro.model.Song
 import com.liro.model.SongDetails
 import com.liro.model.SongPage
+import com.liro.model.toggle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -36,22 +40,25 @@ class SearchViewModelTest {
     private val dispatcher = StandardTestDispatcher()
 
     /** Repositorio falso: responde lo que diga [results] y anota cada búsqueda. */
-    private class FakeRepository : SongRepository(YoutubeDataSource(OkHttpClient())) {
+    private class FakeRepository(kinds: SongKindRepository) : SongRepository(YoutubeDataSource(OkHttpClient()), kinds) {
         val queries = mutableListOf<String>()
         var results: (String) -> List<Song> = { listOf(Song("u-$it", it, "Artista", 200)) }
         var nextPage: (suspend () -> SongPage)? = null
-        override suspend fun search(query: String): SongPage {
+        val filters = mutableListOf<Set<SearchFilter>>()
+        override suspend fun search(query: String, filters: Set<SearchFilter>): SongPage {
             queries += query
+            this.filters += filters
             return SongPage(results(query), nextPage)
         }
         override suspend fun getDetails(songUrl: String): SongDetails = error("no se usa")
     }
 
-    private val repository = FakeRepository()
 
     /** Un DAO que falla si alguien lo toca: los falsos de abajo no lo usan. */
     private inline fun <reified T> unused(): T =
         Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, _, _ -> error("no se usa") } as T
+
+    private val repository = FakeRepository(SongKindRepository(unused<SongKindDao>(), YoutubeDataSource(OkHttpClient())))
 
     private inner class FakeListening : ListeningRepository(unused<PlayDao>()) {
         val flow = MutableStateFlow(emptyList<Song>())
@@ -64,6 +71,11 @@ class SearchViewModelTest {
     private class FakeSettings : SettingsRepository(NoDataStore) {
         val recent = MutableStateFlow(emptyList<String>())
         override val recentSearches: Flow<List<String>> get() = recent
+        val filters = MutableStateFlow(SearchFilter.Default)
+        override val searchFilters: Flow<Set<SearchFilter>> get() = filters
+        override suspend fun toggleSearchFilter(filter: SearchFilter) {
+            filters.value = filters.value.toggle(filter)
+        }
         override suspend fun addRecentSearch(query: String) {
             recent.value = listOf(query) + recent.value.filter { !it.equals(query, ignoreCase = true) }
         }
@@ -232,6 +244,24 @@ class SearchViewModelTest {
         assertEquals(null, vm.uiState.value.completion) // igual que una reciente: nada que completar
         vm.onQueryChange("   ")
         assertEquals(null, vm.uiState.value.completion)
+    }
+
+    @Test
+    fun `cambiar el filtro repite la busqueda y el ultimo encendido no se apaga`() = runTest(dispatcher) {
+        val vm = SearchViewModel(repository, listening, settings)
+        vm.onToggleFilter(SearchFilter.VIDEO)
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), repository.queries) // sin nada escrito no busca
+
+        vm.onQueryChange("soda")
+        advanceUntilIdle()
+        vm.onToggleFilter(SearchFilter.MUSIC)
+        advanceUntilIdle()
+        vm.onToggleFilter(SearchFilter.VIDEO) // es el último: no cambia nada
+        advanceUntilIdle()
+        assertEquals(listOf("soda", "soda"), repository.queries)
+        assertEquals(listOf(SearchFilter.entries.toSet(), setOf(SearchFilter.VIDEO)), repository.filters)
+        assertEquals(setOf(SearchFilter.VIDEO), vm.uiState.value.filters)
     }
 
     @Test

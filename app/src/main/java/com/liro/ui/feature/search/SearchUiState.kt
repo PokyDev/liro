@@ -1,6 +1,7 @@
 package com.liro.ui.feature.search
 
 import com.liro.model.ListeningFavorites
+import com.liro.model.SearchFilter
 import com.liro.model.Song
 
 data class SearchUiState(
@@ -17,6 +18,8 @@ data class SearchUiState(
     val recentSearches: List<String> = emptyList(),
     /** La query con la que se lanzó la última búsqueda en vivo ("" si no hay ninguna). */
     val searchedQuery: String = "",
+    /** Qué muestran los resultados: música, videos o los dos. Nunca vacío. */
+    val filters: Set<SearchFilter> = SearchFilter.Default,
 ) {
     val isSelecting: Boolean get() = selected.isNotEmpty()
 

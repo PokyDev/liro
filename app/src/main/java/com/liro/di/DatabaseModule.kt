@@ -8,6 +8,7 @@ import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.PlaylistDao
 import com.liro.data.local.db.dao.SongDao
+import com.liro.data.local.db.dao.SongKindDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -23,7 +24,7 @@ object DatabaseModule {
     @Singleton
     fun database(@ApplicationContext context: Context): LiroDatabase =
         Room.databaseBuilder(context, LiroDatabase::class.java, "liro.db")
-            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7, LiroDatabase.MIGRATION_7_8)
+            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7, LiroDatabase.MIGRATION_7_8, LiroDatabase.MIGRATION_8_9)
             .build()
 
     @Provides
@@ -40,4 +41,7 @@ object DatabaseModule {
 
     @Provides
     fun playlistDao(db: LiroDatabase): PlaylistDao = db.playlistDao()
+
+    @Provides
+    fun songKindDao(db: LiroDatabase): SongKindDao = db.songKindDao()
 }

@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import com.liro.data.local.prefs.SettingsKeys
 import com.liro.model.HomeSection
 import com.liro.model.MiniPlayerLayout
+import com.liro.model.SearchFilter
+import com.liro.model.toggle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -69,6 +71,22 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
                 .take(MAX_RECENT_SEARCHES)
                 .joinToString("\n")
         }
+    }
+
+    /** Qué muestra Buscar; nunca vacío. */
+    open val searchFilters: Flow<Set<SearchFilter>>
+        get() = dataStore.data.map { it.searchFilters() }
+
+    /** Dentro de `edit`: dos toques seguidos parten cada uno de lo que dejó el anterior. */
+    open suspend fun toggleSearchFilter(filter: SearchFilter) {
+        dataStore.edit { prefs ->
+            prefs[SettingsKeys.SEARCH_FILTERS] = prefs.searchFilters().toggle(filter).map { it.name }.toSet()
+        }
+    }
+
+    private fun Preferences.searchFilters(): Set<SearchFilter> {
+        val names = this[SettingsKeys.SEARCH_FILTERS].orEmpty()
+        return SearchFilter.entries.filter { it.name in names }.toSet().ifEmpty { SearchFilter.Default }
     }
 
     /** Cuántas canciones se pusieron desde cada sección de Inicio. */

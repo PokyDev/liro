@@ -9,4 +9,6 @@ data class SongDetails(
     val viewCount: Long,
     /** YouTube negó la canción y suena otra subida del mismo tema. */
     val alternative: Boolean = false,
+    /** La pista de video, sin audio; caduca igual. null si no trae una de descarga directa. */
+    val videoUrl: String? = null,
 )

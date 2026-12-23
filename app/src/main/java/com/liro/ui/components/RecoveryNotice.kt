@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -113,11 +114,7 @@ fun RecoveryLine(
     inline: Boolean = false,
     showLabel: Boolean = true,
 ) {
-    // Es información, no adorno: avanza con el reloj aunque el sistema tenga las animaciones desactivadas.
-    val remaining = remember(retryAt) { mutableFloatStateOf(remainingFraction(retryAt)) }
-    LaunchedEffect(retryAt) {
-        while (remaining.floatValue > 0f) withFrameMillis { remaining.floatValue = remainingFraction(retryAt) }
-    }
+    val remaining = rememberRemaining(retryAt, RETRY_DELAY_MS)
     val seconds by remember(retryAt) { derivedStateOf { ceil(remaining.floatValue * RETRY_DELAY_MS / 1000f).toInt() } }
     val label = when (step) {
         RecoveryStep.WAITING -> stringResource(R.string.player_retry_countdown, seconds)
@@ -125,23 +122,15 @@ fun RecoveryLine(
         RecoveryStep.ALTERNATIVE -> stringResource(R.string.player_searching_alternative)
         RecoveryStep.FAILED -> ""
     }
-    val fill = MaterialTheme.colorScheme.primaryContainer // Mint como relleno, igual que la barra de progreso
-    val track = MaterialTheme.colorScheme.outlineVariant
     val line = @Composable { lineModifier: Modifier ->
         if (step == RecoveryStep.WAITING) {
-            Spacer(
-                lineModifier
-                    .height(LINE_HEIGHT)
-                    .clip(CircleShape)
-                    .drawBehind {
-                        // Se lee aquí: cada frame solo vuelve a pintar la línea.
-                        drawRect(track)
-                        val r = CornerRadius(size.height / 2)
-                        drawRoundRect(fill, size = Size(size.width * remaining.floatValue, size.height), cornerRadius = r)
-                    },
-            )
+            CountdownBar({ remaining.floatValue }, lineModifier)
         } else {
-            LinearProgressIndicator(color = fill, trackColor = track, modifier = lineModifier.height(LINE_HEIGHT).clip(CircleShape))
+            LinearProgressIndicator(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                trackColor = MaterialTheme.colorScheme.outlineVariant,
+                modifier = lineModifier.height(LINE_HEIGHT).clip(CircleShape),
+            )
         }
     }
     val text = @Composable {
@@ -188,7 +177,28 @@ fun AlternativeBadge(modifier: Modifier = Modifier) {
     )
 }
 
-private fun remainingFraction(retryAt: Long): Float =
-    ((retryAt - SystemClock.elapsedRealtime()).toFloat() / RETRY_DELAY_MS).coerceIn(0f, 1f)
+/** Lo que queda (1 → 0) hasta [until]. Es información, no adorno: avanza con el reloj aunque el sistema no tenga animaciones. */
+@Composable
+internal fun rememberRemaining(until: Long, totalMs: Long): FloatState {
+    fun fraction() = ((until - SystemClock.elapsedRealtime()).toFloat() / totalMs).coerceIn(0f, 1f)
+    val remaining = remember(until) { mutableFloatStateOf(fraction()) }
+    LaunchedEffect(until) {
+        while (remaining.floatValue > 0f) withFrameMillis { remaining.floatValue = fraction() }
+    }
+    return remaining
+}
+
+/** La línea que se vacía. [remaining] se lee al dibujar: cada frame solo vuelve a pintarla. */
+@Composable
+internal fun CountdownBar(remaining: () -> Float, modifier: Modifier = Modifier) {
+    val fill = MaterialTheme.colorScheme.primaryContainer // Mint como relleno, igual que la barra de progreso
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Spacer(
+        modifier.height(LINE_HEIGHT).clip(CircleShape).drawBehind {
+            drawRect(track)
+            drawRoundRect(fill, size = Size(size.width * remaining(), size.height), cornerRadius = CornerRadius(size.height / 2))
+        },
+    )
+}
 
 private val LINE_HEIGHT = 4.dp

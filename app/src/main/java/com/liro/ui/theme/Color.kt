@@ -15,6 +15,7 @@ val CharcoalContainer = Color(0xFF2A2C32)
 val CharcoalHigh = Color(0xFF33353C)
 val CharcoalHighest = Color(0xFF3C3F47)
 val CharcoalOutlineVariant = Color(0xFF3E434D)
+val SlateLight = Color(0xFFCBD5E3) // texto secundario sobre una imagen: deja usar un velo más ligero que Slate
 val MintDark = Color(0xFF006C4C) // Mint legible sobre fondo claro (inversePrimary del snackbar en oscuro)
 
 // Derivados para el tema claro

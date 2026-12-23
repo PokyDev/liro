@@ -24,22 +24,23 @@ Requiere Android 8.0 o superior. Liro no está en Google Play porque Google reti
 
 ## Lo que ya tiene
 
-- **Buscar** canciones de YouTube, con resultados en vivo mientras escribes.
-- **Reproducción en streaming** con reproductor completo y mini-player.
+- **Inicio** con las canciones del momento, playlists de la comunidad y mixes según lo que escuchas.
+- **Buscar** canciones y videos musicales de YouTube, con resultados en vivo mientras escribes.
+- **Reproducción en streaming** con reproductor a pantalla completa y mini-player.
+- **Videoclip:** en las canciones que son video, cambia entre la portada y el videoclip sin que la música se corte.
 - **Segundo plano:** la música sigue con la pantalla apagada y se controla desde la notificación, la pantalla de bloqueo y los auriculares.
 - **Cola:** anterior, siguiente, repetir y avance automático.
 - **Descargas** en el almacenamiento privado de la app, en el formato original (m4a/opus) y sin pérdida de calidad.
 - **Biblioteca** offline con las canciones descargadas, para escucharlas sin internet.
+- **Favoritos** con listas de reproducción.
+- **Aviso de versión nueva** y actualización desde la propia app.
 - **Tema claro y oscuro.**
 
 ## Lo que viene
 
-- Pestaña Inicio.
-- Favoritos.
-- Aviso dentro de la app cuando haya una versión nueva.
-- APK firmado y publicado automáticamente en cada versión.
+- Videoclip también en las canciones que no son video.
 
-Fuera de los planes por ahora: playlists, letras, ecualizador, cuentas, sincronización e iOS.
+Fuera de los planes por ahora: letras, ecualizador, cuentas, sincronización e iOS.
 
 ## Cómo está hecha
 

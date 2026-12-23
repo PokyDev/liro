@@ -23,15 +23,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,19 +46,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
-import coil3.size.Size
+import coil3.request.transformations
+import coil3.size.Scale
 import com.liro.R
 import com.liro.model.Song
 import com.liro.ui.theme.LiroTheme
@@ -88,6 +97,9 @@ fun SongItem(
     // Cada fila anima lo suyo: al pasar de una canción a otra, una se apaga mientras la siguiente se enciende.
     val progress = animateFloatAsState(if (isCurrent) 1f else 0f, tween(400, easing = EaseInOut), label = "nowPlaying")
     val shown by remember { derivedStateOf { progress.value > 0f } }
+    val kinds = LocalSongKinds.current
+    val isVideo by remember(song.url, kinds) { derivedStateOf { song.url in kinds.videoUrls.value } }
+    LaunchedEffect(song.url, kinds) { kinds.onShown(song.url) }
     val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
     val nowPlayingLabel = stringResource(R.string.player_mix_now_playing)
     Row(
@@ -135,19 +147,50 @@ fun SongItem(
                 if (plays != null) playsLabel(plays) else song.viewCount.takeIf { it >= 0 }?.let { viewsLabel(it) },
                 formatDuration(song.durationSeconds * 1000).ifEmpty { null },
             ).joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            if (isVideo) VideoMeta(meta) else if (meta.isNotEmpty()) MetaText(meta)
         }
         if (hasButtons) Spacer(Modifier.width(8.dp))
         favorite?.invoke()
         trailing?.invoke()
+    }
+}
+
+@Composable
+private fun MetaText(text: String, modifier: Modifier = Modifier) = Text(
+    text = text,
+    style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+)
+
+/**
+ * Última línea de un video: icono, "Video" y [meta] (vistas o escuchas y duración). Si no cabe todo, la palabra se
+ * quita y queda el icono. TalkBack lee "Video" del icono, que está siempre.
+ */
+@Composable
+private fun VideoMeta(meta: String) {
+    val label = stringResource(R.string.search_filter_video)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // tertiary: Mint en oscuro, Mint oscurecido en claro (Mint no se vería como icono sobre claro).
+        Icon(painterResource(R.drawable.ic_video), label, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+        Spacer(Modifier.width(4.dp))
+        Layout(
+            content = {
+                MetaText(if (meta.isEmpty()) label else "$label · ", Modifier.clearAndSetSemantics {})
+                MetaText(meta)
+            },
+        ) { (word, rest), constraints ->
+            val restPlaceable = rest.measure(constraints.copy(minWidth = 0, minHeight = 0))
+            val fits = word.maxIntrinsicWidth(constraints.maxHeight) + restPlaceable.width <= constraints.maxWidth
+            val wordPlaceable = if (fits) word.measure(Constraints()) else null
+            val wordWidth = wordPlaceable?.width ?: 0
+            layout(wordWidth + restPlaceable.width, restPlaceable.height) {
+                wordPlaceable?.placeRelative(0, 0)
+                restPlaceable.placeRelative(wordWidth, 0)
+            }
+        }
     }
 }
 
@@ -247,14 +290,19 @@ fun SongListPlaceholder(count: Int, modifier: Modifier = Modifier) {
  * a su tamaño original: no depende del tamaño que tuviera el hueco al componerse (p. ej. con el teclado abierto).
  */
 @Composable
-fun Artwork(url: String?, modifier: Modifier = Modifier, placeholderUrl: String? = null) {
+fun Artwork(url: String?, modifier: Modifier = Modifier, placeholderUrl: String? = null, px: Int = 0) {
     val context = LocalPlatformContext.current
+    // Sin conexión no llega la grande: queda la que ya se estaba viendo (en una descargada, su archivo).
+    var failed by remember(url) { mutableStateOf(false) }
     AsyncImage(
-        model = if (placeholderUrl == null) url else remember(url, placeholderUrl) {
+        onError = { failed = true },
+        model = if (placeholderUrl == null) url else remember(url, placeholderUrl, px, failed) {
             ImageRequest.Builder(context)
-                .data(url)
-                .size(Size.ORIGINAL)
+                .data(if (failed) placeholderUrl else url)
+                .size(px)
+                .scale(Scale.FILL)
                 .placeholderMemoryCacheKey(placeholderUrl)
+                .transformations(CropBars)
                 .build()
         },
         contentDescription = null, // decorativa: el título de la canción ya está al lado
@@ -273,12 +321,16 @@ fun playsLabel(count: Int): String = pluralStringResource(R.plurals.plays, count
 @Preview(name = "Oscuro")
 @Composable
 private fun SongItemPreview() {
+    val kinds = SongKinds(mutableStateOf(setOf("v")))
     LiroTheme {
         Surface(color = MaterialTheme.colorScheme.background) {
-            Column {
+            CompositionLocalProvider(LocalSongKinds provides kinds) { Column {
                 SongItem(Song("", "Ojitos lindos", "Bad Bunny & Bomba Estéreo", 258, viewCount = 412_000_000), {})
+                SongItem(Song("v", "Ojitos lindos (Video oficial)", "Bad Bunny", 258, viewCount = 412_000_000), {})
+                // Sin sitio para la palabra: solo el icono.
+                SongItem(Song("v", "Ojitos lindos", "Bad Bunny", 258, viewCount = 412_000_000), {}, Modifier.width(230.dp))
                 SongItemPlaceholder({ 1f })
-            }
+            } }
         }
     }
 }
