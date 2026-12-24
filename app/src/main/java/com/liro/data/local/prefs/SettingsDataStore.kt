@@ -22,6 +22,9 @@ object SettingsKeys {
     /** El mini-player, minimizado o no. */
     val MINI_PLAYER_COMPACT = booleanPreferencesKey("mini_player_compact")
 
+    /** El detalle, con la portada o el video a pantalla llena o enteros. */
+    val PLAYER_IMMERSIVE = booleanPreferencesKey("player_immersive")
+
     /** Ajustes: tema oscuro y Avance automático siempre activado. */
     val DARK_THEME = booleanPreferencesKey("dark_theme")
     val ALWAYS_AUTO_NEXT = booleanPreferencesKey("always_auto_next")

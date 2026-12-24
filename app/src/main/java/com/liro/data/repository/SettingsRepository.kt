@@ -40,6 +40,13 @@ open class SettingsRepository @Inject constructor(private val dataStore: DataSto
         dataStore.edit { it[SettingsKeys.MINI_PLAYER_COMPACT] = layout.compact }
     }
 
+    open val playerImmersive: Flow<Boolean>
+        get() = dataStore.data.map { it[SettingsKeys.PLAYER_IMMERSIVE] ?: true }
+
+    open suspend fun setPlayerImmersive(immersive: Boolean) {
+        dataStore.edit { it[SettingsKeys.PLAYER_IMMERSIVE] = immersive }
+    }
+
     open val darkTheme: Flow<Boolean>
         get() = dataStore.data.map { it[SettingsKeys.DARK_THEME] ?: true }
 

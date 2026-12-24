@@ -292,7 +292,8 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * El videoclip baja cuando el audio ya suena, para no quitarle red. Aquí y no en la UI: así está listo al abrir el
-     * detalle aunque la app estuviera cerrada. Solo canciones Video, y nunca el de otra subida.
+     * detalle aunque la app estuviera cerrada. Solo canciones Video (las de tipo Música no
+     * tienen, por decisión), y nunca el de otra subida.
      */
     private fun prepareClip() {
         val url = exoPlayer.currentMediaItem?.mediaId ?: return

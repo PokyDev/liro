@@ -3,7 +3,7 @@ package com.liro.model
 import java.io.File
 
 /** El videoclip de la canción que suena y cómo va su descarga a la caché. */
-data class Clip(val songUrl: String, val status: ClipStatus, /** Suena desde su archivo: el clip solo baja si se pide. */ val downloaded: Boolean = false)
+data class Clip(val songUrl: String, val status: ClipStatus, /** Canción descargada o datos móviles: el clip solo baja si se pide. */ val onDemand: Boolean = false)
 
 sealed interface ClipStatus {
     /** Sin bajar: espera a que se pida. */

@@ -41,6 +41,8 @@ data class PlayerUiState(
     val retryAt: Long = 0,
     /** Modo y posición del mini-player; null hasta leerlos de DataStore (así no aparece en un sitio y salta a otro). */
     val miniPlayer: MiniPlayerLayout? = null,
+    /** La portada y el videoclip llenan la pantalla; si no, se ven enteros. Se guarda entre canciones y arranques. */
+    val immersive: Boolean = true,
     val clipButton: ClipButtonState = ClipButtonState.HIDDEN,
     /** Descargando el clip: 0–1, o null si no se sabe. */
     val clipProgress: Float? = null,

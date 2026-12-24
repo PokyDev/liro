@@ -71,6 +71,9 @@ class PlayerViewModel @Inject constructor(
             settings.miniPlayerLayout.collect { layout -> _uiState.update { it.copy(miniPlayer = layout) } }
         }
         viewModelScope.launch {
+            settings.playerImmersive.collect { immersive -> _uiState.update { it.copy(immersive = immersive) } }
+        }
+        viewModelScope.launch {
             combine(connection.state, connection.levels, connection.details, settings.alwaysAutoNext) { playback, levels, details, locked ->
                 val song = playback.song
                 val ready = song?.let { details[it.url] }
@@ -141,8 +144,8 @@ class PlayerViewModel @Inject constructor(
             var song: String? = null
             clips.state.collectLatest { clip ->
                 clipNotice.value = null
-                // El modo Video pasa de una canción a otra; una descargada empieza en audio para no gastar datos sin pedirlo.
-                if (clip != null && clip.songUrl != song && clip.downloaded) videoMode.value = false
+                // El modo Video pasa de una canción a otra; si el suyo solo baja al pedirlo, empieza en audio.
+                if (clip != null && clip.songUrl != song && clip.onDemand) videoMode.value = false
                 song = clip?.songUrl
                 val failed = clip?.status as? ClipStatus.Failed ?: return@collectLatest
                 if (!videoMode.value) return@collectLatest // falló la precarga: nadie había pedido verlo
@@ -170,7 +173,7 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Elige videoclip o portada. La primera vez en una descargada, o tras un fallo, antes hay que bajarlo. */
+    /** Elige videoclip o portada. La primera vez en una descargada o con datos móviles, o tras un fallo, antes hay que bajarlo. */
     fun onVideoModeSelected(video: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (video == videoMode.value || now - lastVideoClick < VIDEO_CLICK_GAP_MS) return
@@ -273,6 +276,13 @@ class PlayerViewModel @Inject constructor(
     private fun saveMiniPlayer(layout: MiniPlayerLayout) {
         _uiState.update { it.copy(miniPlayer = layout) }
         viewModelScope.launch { settings.setMiniPlayerLayout(layout) }
+    }
+
+    /** El doble toque sobre la imagen y el botón del header. */
+    fun onToggleImmersive() {
+        val immersive = !_uiState.value.immersive
+        _uiState.update { it.copy(immersive = immersive) }
+        viewModelScope.launch { settings.setPlayerImmersive(immersive) }
     }
 
     /** La X del mini-player: la música para y la notificación desaparece. */

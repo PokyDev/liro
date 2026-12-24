@@ -6,6 +6,7 @@
     <string name="theme_to_dark">Cambiar a tema oscuro</string>
     <string name="back">Volver</string>
     <string name="player_hide">Ocultar reproductor</string>
+    <string name="player_immersive">Modo inmersivo</string>
 
     <!-- Pestañas: la barra solo muestra iconos, estos textos son para TalkBack -->
     <string name="tab_home">Inicio</string>
@@ -90,8 +91,6 @@
     <string name="player_close">Cerrar reproductor</string>
     <string name="clip_audio">Solo audio</string>
     <string name="clip_video">Videoclip</string>
-    <string name="clip_whole">Ver el video entero</string>
-    <string name="clip_fill">Llenar la pantalla</string>
     <string name="clip_loading">Cargando videoclip</string>
     <string name="clip_blocked">Videoclip no disponible ahora</string>
     <string name="clip_error_offline_big">Sin red</string>

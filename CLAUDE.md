@@ -42,7 +42,7 @@ Idioma del proyecto: la conversación, la documentación y los textos de la UI e
 | Build         | Gradle Kotlin DSL + version catalog `gradle/libs.versions.toml`. Toda dependencia nueva entra por el catálogo con versión fijada.               |
 
 
-Estado actual del proyecto: versión 1.7.5-alpha (versionCode 9), la mitad de la 1.8: faltan los pasos 4 y 5 del videoclip (ítem 13); MVP terminado (fases 1–5) (AGP 9.5.3, Gradle 9.9.3, Kotlin integrado en AGP, paquete `com.liro`). Dependencias del stack añadidas: Compose BOM 2026.09.00 (Compose 1.12), NewPipeExtractor (JitPack), OkHttp, Media3 ExoPlayer y Session, `desugar_jdk_libs_nio`, Hilt 2.61 + KSP 2.3.15, `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.4.0, `lifecycle-runtime-compose`, Coil 3.4.0 (`coil-compose` + `coil-network-okhttp`), Room 2.8.5 (`room-runtime` + `room-compiler` por KSP), WorkManager 2.12.0 (`work-runtime-ktx`), DataStore Preferences 1.3.0 y `kotlinx-coroutines-test` (solo tests).
+Estado actual del proyecto: versión 1.8-alpha (versionCode 10), con el videoclip terminado (ítem 13); MVP terminado (fases 1–5) (AGP 9.5.3, Gradle 9.9.3, Kotlin integrado en AGP, paquete `com.liro`). Dependencias del stack añadidas: Compose BOM 2026.09.00 (Compose 1.12), NewPipeExtractor (JitPack), OkHttp, Media3 ExoPlayer y Session, `desugar_jdk_libs_nio`, Hilt 2.61 + KSP 2.3.15, `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.4.0, `lifecycle-runtime-compose`, Coil 3.4.0 (`coil-compose` + `coil-network-okhttp`), Room 2.8.5 (`room-runtime` + `room-compiler` por KSP), WorkManager 2.12.0 (`work-runtime-ktx`), DataStore Preferences 1.3.0 y `kotlinx-coroutines-test` (solo tests).
 
 Notas de build:
 
@@ -245,7 +245,8 @@ Hecho: spike de búsqueda con NewPipeExtractor y reproducción con ExoPlayer (va
   - **Miniaturas:** cada sitio recibe la calidad que necesita, en un solo punto por el que pasan todas las imágenes (`components/HdArtwork.kt`, interceptor de Coil): las filas, la pequeña; de 226 px en adelante, la HD (`hdArtwork`: cuadradas de 544 a 2400 px con `=wN-hN`, videos en `maxresdefault`), y si no existe, la de siempre. Las descargas guardan la HD.
   - **Detalle (`PlayerRoute`):**
     - se superpone como Ajustes
-    - portada (o videoclip) a pantalla llena detrás de todo, como un Short, siempre oscuro aunque la app esté en claro (`ImmersiveTheme`); título y controles van encima, sobre un velo
+    - siempre oscuro aunque la app esté en claro (`ImmersiveTheme`)
+    - **modo inmersivo** (`PlayerUiState.immersive`), uno solo para portada y videoclip: activado (por defecto), la imagen va a pantalla llena detrás de todo, como un Short, con título y controles encima sobre un velo; desactivado, se ve entera entre el header y el título (la portada, cuadrada con esquinas de 24 dp; el video, a todo el ancho) y sin velo. Se alterna con un doble toque sobre la imagen o con `ImmersiveButton`, a la derecha de la flecha de ocultar (activado, círculo `inverseSurface`; Mint queda para el toggle audio/video). Se guarda en DataStore (`SettingsRepository.playerImmersive`)
     - slider que salta al soltar
     - botón play/pausa
   - **Reproductor:** el `AudioPlayer` temporal se sustituyó en el ítem 7 por `PlaybackService` + `PlayerConnection`.
@@ -331,8 +332,8 @@ Hecho: spike de búsqueda con NewPipeExtractor y reproducción con ExoPlayer (va
 
 ### Después del MVP
 
-- [ ] 13. Videoclip alternable: un toggle audio/video (`components/ClipToggle.kt`), centrado en el header del detalle, cambia entre la portada y el videoclip sin tocar la música. Pasos y decisiones en `.claude/specs/videoclip.md` (pasos 1 a 3 hechos y probados en el teléfono; sigue el 4).
-  - Solo canciones de tipo Video; las de tipo Música no lo tienen (temporal: buscar el clip a ciegas daba karaokes).
+- [x] 13. Videoclip alternable: un toggle audio/video (`components/ClipToggle.kt`), centrado en el header del detalle, cambia entre la portada y el videoclip sin tocar la música. Pasos y decisiones en `.claude/specs/videoclip.md` (cerrada en la 1.8-alpha; lo que venga será otra feature).
+  - Solo canciones de tipo Video; las de tipo Música no lo tienen ni se les busca (decisión final, 2026-12-24): quien quiera el videoclip busca la versión de video con el filtro de Buscar.
   - El clip se descarga entero a `cacheDir/clips` cuando el audio ya suena (`ClipRepository`, lo lanza `PlaybackService`) y lo pinta otro reproductor, mudo (`ClipPlayer`), que sigue la posición de la música. Nunca se une al reproductor del audio: un fallo del video pararía la canción.
-  - **Dónde se ve:** en el detalle, a pantalla llena (se recortan los lados y las franjas de cine; un doble toque lo enseña entero); con la hoja del mix a medias, llena el cuadro de la portada; en los mini-players, sin recortar en el sitio de la miniatura. Un solo reproductor que pinta en un sitio a la vez (`clipHostOf`).
-  - Una descargada solo lo baja al pedirlo, y sin red el botón se bloquea. Si falla, `ClipErrorNotice` enseña el motivo 5 s y vuelve la portada.
+  - **Dónde se ve:** en el detalle, a pantalla llena (se recortan los lados y las franjas de cine) o entero, según el modo inmersivo (ítem 6); con la hoja del mix a medias, llena el cuadro de la portada; en los mini-players, sin recortar en el sitio de la miniatura. Un solo reproductor que pinta en un sitio a la vez (`clipHostOf`).
+  - Una descargada solo lo baja al pedirlo; en streaming baja solo con Wi-Fi, y con una red de uso medido (datos móviles) también espera a que se pida (`Clip.onDemand`: empieza en audio). Sin red, el botón se bloquea. Si falla, `ClipErrorNotice` enseña el motivo 5 s y vuelve la portada.

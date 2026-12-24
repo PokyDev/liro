@@ -86,16 +86,18 @@ class ClipRepository @Inject constructor(
         awaitClose { manager.unregisterNetworkCallback(callback) }
     }.distinctUntilChanged()
 
-    /** Empieza a sonar una canción Video: su clip baja ya, salvo si está descargada, que espera a que se pida ([load]). */
+    /** Empieza a sonar una canción Video: su clip baja ya, salvo si está descargada o la red es de uso medido (datos
+     * móviles), que espera a que se pida ([load]). */
     fun prepare(songUrl: String, videoUrl: String?, downloaded: Boolean) {
-        if (!downloaded || fileOf(songUrl).exists()) return start(songUrl, videoUrl, downloaded)
-        _state.value = Clip(songUrl, ClipStatus.Idle, downloaded = true)
+        val metered = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+        if (!downloaded && !metered || fileOf(songUrl).exists()) return start(songUrl, videoUrl, downloaded)
+        _state.value = Clip(songUrl, ClipStatus.Idle, onDemand = true)
     }
 
-    /** Lo pide el usuario: la primera vez en una descargada, o tras un fallo. */
+    /** Lo pide el usuario: la primera vez en una descargada o con datos móviles, o tras un fallo. */
     fun load() {
         val clip = _state.value ?: return
-        start(clip.songUrl, videoUrl = null, clip.downloaded)
+        start(clip.songUrl, videoUrl = null, clip.onDemand)
     }
 
     /** Otra canción, o ninguna: lo que estuviera bajando se cancela. */
@@ -110,8 +112,8 @@ class ClipRepository @Inject constructor(
         publish(songUrl, ClipStatus.Failed(ClipError.Unknown))
     }
 
-    private fun start(songUrl: String, videoUrl: String?, downloaded: Boolean) {
-        _state.value = Clip(songUrl, ClipStatus.Loading(), downloaded)
+    private fun start(songUrl: String, videoUrl: String?, onDemand: Boolean) {
+        _state.value = Clip(songUrl, ClipStatus.Loading(), onDemand)
         val previous = job
         job = scope.launch {
             previous?.cancelAndJoin() // nunca dos escribiendo a la vez en la carpeta

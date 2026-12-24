@@ -17,4 +17,11 @@ class ClipCoverTest {
         assertEquals(1f, clipCover(56.25f, 100f, 0f, 45f, 100f), 0.001f)
         assertEquals(100f / 56.25f, clipCover(56.25f, 100f, 0f, 100f, 100f), 0.001f)
     }
+
+    @Test
+    fun `la portada llena la pantalla o cabe entera en el hueco`() {
+        assertEquals(1f, artworkScale(312f, 400f, 800f, fill = 1f), 0.001f)
+        assertEquals(312f / 800f, artworkScale(312f, 400f, 800f, fill = 0f), 0.001f)
+        assertEquals(200f / 800f, artworkScale(312f, 200f, 800f, fill = 0f), 0.001f)
+    }
 }
