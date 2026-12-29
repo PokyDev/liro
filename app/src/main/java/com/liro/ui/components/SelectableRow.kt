@@ -128,7 +128,6 @@ fun SelectableSongRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
-    plays: Int? = null,
     /** Recibe si se oculta (seleccionando). */
     favorite: (@Composable (hidden: Boolean) -> Unit)? = null,
 ) {
@@ -143,7 +142,6 @@ fun SelectableSongRow(
             song = song,
             onClick = { if (selecting) onToggle() else onClick() },
             trailing = trailing,
-            plays = plays,
             artworkOverlay = { SelectedMark(selected) },
             favorite = favorite?.let { { it(selecting) } },
         )

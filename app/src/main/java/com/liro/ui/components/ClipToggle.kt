@@ -48,7 +48,7 @@ import com.liro.R
 import com.liro.ui.feature.player.ClipButtonState
 import com.liro.ui.theme.LiroTheme
 
-val ClipToggleWidth = 104.dp
+private val ClipToggleWidth = 104.dp
 
 /**
  * Audio o video: dos segmentos y una píldora Mint bajo el activo. Al cambiar, el borde que va delante llega antes que el de

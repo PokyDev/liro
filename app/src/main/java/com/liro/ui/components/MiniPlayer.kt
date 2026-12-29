@@ -96,22 +96,38 @@ fun MiniPlayer(
     /** Modo Video: la superficie del clip, que se funde sobre la miniatura cuando hay imagen ([clipAspect], ancho / alto). */
     clip: (@Composable (Modifier) -> Unit)? = null,
     clipAspect: Float? = null,
+    /** En pantalla completa sobra ancho y falta alto: título y todos los controles en una fila, sin ondas ni minimizar. */
+    wide: Boolean = false,
 ) {
     val failing = issue != null && recoveryStep != null
     // Minimizar y maximizar: el contenido se desvanece, la tarjeta cambia de medida (una sola animación, en un solo nodo)
     // y el contenido nuevo aparece mientras tanto. Nada más se mueve ni cambia de tamaño por separado.
-    var shownCompact by remember { mutableStateOf(compact) }
+    var compactContent by remember { mutableStateOf(compact) }
+    val shownCompact = compactContent && !wide
     val contentAlpha = remember { Animatable(1f) }
     LaunchedEffect(compact) {
-        if (compact != shownCompact) {
+        if (compact != compactContent) {
             contentAlpha.animateTo(0f, tween(FADE_OUT_MS))
-            shownCompact = compact
+            compactContent = compact
         }
         contentAlpha.animateTo(1f, tween(FADE_IN_MS))
     }
     val artworkSize = if (shownCompact) 40.dp else 48.dp
     // Sin título, las ondas ocupan su hueco.
     val waveHeight = if (shownCompact) 32.dp else 20.dp
+    val controls = @Composable {
+        ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, repeat, onToggleRepeat)
+        SkipButton(
+            R.drawable.ic_skip_previous, R.string.player_previous, hasPrevious, onClick = onPrevious,
+            size = 40.dp, iconSize = 22.dp, color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        PlayPauseButton(isPlaying, isLoading, playEnabled, onPlayPause, size = 48.dp, iconSize = 24.dp)
+        SkipButton(
+            R.drawable.ic_skip_next, R.string.player_next, hasNext, onClick = onNext,
+            size = 40.dp, iconSize = 22.dp, color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, autoNext, onToggleAutoNext, enabled = canAutoNext)
+    }
     // Pegado a los bordes como la barra de navegación, un tono por encima de ella (surfaceContainer) para distinguirse.
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -147,7 +163,7 @@ fun MiniPlayer(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(bottom = 6.dp),
+                                modifier = Modifier.padding(bottom = if (wide) 2.dp else 6.dp),
                             )
                         }
                         if (failing) {
@@ -162,6 +178,14 @@ fun MiniPlayer(
                             if (shownCompact && recoveryStep != null && recoveryStep != RecoveryStep.FAILED) {
                                 RecoveryLine(recoveryStep, retryAt, Modifier.padding(top = 8.dp), showLabel = false)
                             }
+                        } else if (wide) {
+                            Text(
+                                text = song.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         } else {
                             Waveform(levels, isPlaying, height = waveHeight, gap = 2.dp)
                         }
@@ -172,8 +196,15 @@ fun MiniPlayer(
                         PlayPauseButton(isPlaying, isLoading, playEnabled, onPlayPause, size = 40.dp, iconSize = 20.dp)
                     }
                 }
+                if (wide) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { controls() }
+                }
                 // Iconos que no dependen de la orientación: valen anclado arriba o abajo.
-                IconButton(onClick = onToggleCompact) {
+                if (!wide) IconButton(onClick = onToggleCompact) {
                     Icon(
                         painter = painterResource(if (shownCompact) R.drawable.ic_maximize else R.drawable.ic_minimize),
                         contentDescription = stringResource(if (shownCompact) R.string.player_maximize else R.string.player_minimize),
@@ -198,22 +229,12 @@ fun MiniPlayer(
                     } else {
                         Progress(positionMs, durationMs, onSeek, Modifier.padding(end = 8.dp), compact = true)
                     }
-                    Row(
+                    if (!wide) Row(
                         modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, repeat, onToggleRepeat)
-                        SkipButton(
-                            R.drawable.ic_skip_previous, R.string.player_previous, hasPrevious, onClick = onPrevious,
-                            size = 40.dp, iconSize = 22.dp, color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        )
-                        PlayPauseButton(isPlaying, isLoading, playEnabled, onPlayPause, size = 48.dp, iconSize = 24.dp)
-                        SkipButton(
-                            R.drawable.ic_skip_next, R.string.player_next, hasNext, onClick = onNext,
-                            size = 40.dp, iconSize = 22.dp, color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        )
-                        ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, autoNext, onToggleAutoNext, enabled = canAutoNext)
+                        controls()
                     }
                 }
             }
@@ -273,8 +294,12 @@ private fun MiniPlayerLightPreview() = MiniPlayerPreview(darkTheme = false, inLi
 @Composable
 private fun MiniPlayerCompactPreview() = MiniPlayerPreview(darkTheme = true, inList = true, compact = true)
 
+@Preview(name = "Pantalla completa", widthDp = 800)
 @Composable
-private fun MiniPlayerPreview(darkTheme: Boolean, inList: Boolean, compact: Boolean) {
+private fun MiniPlayerWidePreview() = MiniPlayerPreview(darkTheme = true, inList = true, compact = false, wide = true)
+
+@Composable
+private fun MiniPlayerPreview(darkTheme: Boolean, inList: Boolean, compact: Boolean, wide: Boolean = false) {
     LiroTheme(darkTheme = darkTheme) {
         MiniPlayer(
             song = Song("", "De música ligera", "Soda Stereo", 212),
@@ -290,6 +315,7 @@ private fun MiniPlayerPreview(darkTheme: Boolean, inList: Boolean, compact: Bool
             hasNext = inList,
             canAutoNext = inList,
             compact = compact,
+            wide = wide,
             onExpand = {},
             onPlayPause = {},
             onSeek = {},

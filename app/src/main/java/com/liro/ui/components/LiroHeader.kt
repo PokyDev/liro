@@ -268,11 +268,15 @@ fun rememberAnimationsOff(): Boolean {
  * Empieza bajo la barra de estado (y fuera del recorte de cámara).
  */
 @Composable
-fun HeaderBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+fun HeaderBar(
+    modifier: Modifier = Modifier,
+    insets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+    content: @Composable RowScope.() -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(insets)
             .height(64.dp)
             .then(modifier),
         verticalAlignment = Alignment.CenterVertically,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,8 +63,11 @@ import kotlin.math.roundToInt
 class MixSheetState(private val scope: CoroutineScope, private val flingVelocityPx: Float) {
     private val anim = Animatable(0f)
     val value: Float get() = anim.value
+    /** Pantalla completa: del reproductor a la lista, sin la portada en medio. */
+    var singleStep = false
+    private val step: Int get() = if (singleStep) LIST else 1
     /** El ancla en la que está o a la que va. */
-    val target: Int get() = anim.targetValue.roundToInt()
+    val target: Int get() = (anim.targetValue / step).roundToInt() * step
     var stepPx = 1f
     /** Hay un gesto en curso, empezado en el ancla [from]: hasta soltarlo, todo el arrastre es de la hoja. */
     var dragging = false
@@ -75,21 +79,22 @@ class MixSheetState(private val scope: CoroutineScope, private val flingVelocity
             dragging = true
             from = target
         }
-        val v = (anim.value - delta / stepPx).coerceIn((from - 1f).coerceAtLeast(0f), (from + 1f).coerceAtMost(LIST))
+        val v = (anim.value - delta / stepPx).coerceIn((from - step).coerceAtLeast(0).toFloat(), (from + step).coerceAtMost(LIST).toFloat())
         // Sin despachar, como el arrastre del detalle: cada paso se aplica ya y en orden.
         scope.launch(start = CoroutineStart.UNDISPATCHED) { anim.snapTo(v) }
     }
 
-    /** Rápido o pasado [THRESHOLD]: al ancla siguiente en esa dirección. Si no, vuelve a la de partida. */
+    /** Rápido o pasado el umbral: al ancla siguiente en esa dirección. Si no, vuelve a la de partida. */
     suspend fun settle(velocity: Float) {
         if (!dragging) return
         dragging = false
-        val moved = anim.value - from
+        val moved = (anim.value - from) / step
+        val threshold = if (singleStep) THRESHOLD_SINGLE else THRESHOLD
         val anchor = when {
-            velocity < -flingVelocityPx || (velocity <= flingVelocityPx && moved > THRESHOLD) -> from + 1
-            velocity > flingVelocityPx || moved < -THRESHOLD -> from - 1
+            velocity < -flingVelocityPx || (velocity <= flingVelocityPx && moved > threshold) -> from + step
+            velocity > flingVelocityPx || moved < -threshold -> from - step
             else -> from
-        }.coerceIn(0, LIST.toInt())
+        }.coerceIn(0, LIST)
         anim.animateTo(anchor.toFloat(), SPRING)
     }
 
@@ -97,6 +102,9 @@ class MixSheetState(private val scope: CoroutineScope, private val flingVelocity
         dragging = false
         scope.launch { anim.animateTo(anchor.toFloat(), SPRING) }
     }
+
+    /** Back: baja un ancla. */
+    fun back() = animateTo((target - step).coerceAtLeast(0))
 
     suspend fun reset() {
         dragging = false
@@ -131,15 +139,19 @@ class MixSheetState(private val scope: CoroutineScope, private val flingVelocity
     }
 
     private companion object {
-        const val LIST = 2f
+        const val LIST = 2
         /** Fracción del paso entre anclas que basta para pasar a la siguiente. */
         const val THRESHOLD = 0.15f
+        /** En pantalla completa el recorrido es corto: con menos, un roce la abriría. */
+        const val THRESHOLD_SINGLE = 0.3f
         val SPRING = spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)
     }
 }
 
 /** Lo que asoma de la hoja bajo los controles del reproductor. */
 val MixPeekHeight = 64.dp
+/** En pantalla completa, donde falta alto. */
+val MixPeekHeightWide = 48.dp
 
 /**
  * La hoja del mix: su borde (asa y "Mix de …") asoma bajo el reproductor y tocarlo la abre; abierta, la lista de la cola
@@ -163,42 +175,52 @@ fun MixSheet(
     cover: () -> Float = { 1f },
     /** Se funde al cambiar de [immersive]. */
     edgeAlpha: () -> Float = { 1f },
+    /** Pantalla completa: el borde es más bajo y solo se toca en el asa y el texto; a los lados está la imagen. */
+    wide: Boolean = false,
+    /** En pantalla completa la hoja en reposo cubre los controles: sin colocar, la lista no les quita los toques. */
+    listPlaced: () -> Boolean = { true },
+    /** Con los controles ocultos el borde tampoco se ve: deja pasar los toques al video. */
+    edgeEnabled: Boolean = true,
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
 ) {
     val color = MaterialTheme.colorScheme.surfaceContainerLow
     // Sin esquinas redondeadas: recta como el mini-player.
     Column(modifier.drawBehind { drawRect(color, alpha = cover()) }) {
-        ImmersiveTheme(immersive) { MixSheetEdge(seedTitle, onOpen, Modifier.graphicsLayer { alpha = edgeAlpha() }) }
+        ImmersiveTheme(immersive) { MixSheetEdge(seedTitle, onOpen, wide, edgeEnabled, Modifier.graphicsLayer { alpha = edgeAlpha() }) }
         if (showList) {
             // Sin capa aparte mientras se funde: la lista ocupa media pantalla.
             val fade = Modifier.graphicsLayer {
                 alpha = cover()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            Box(fade) { MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick, favorite) }
+            FadePlaced({ if (listPlaced()) 1f else 0f }) {
+                Box(fade) { MixList(mix, mixIndex, loading, open, nestedScroll, onSongClick, favorite) }
+            }
         }
     }
 }
 
 @Composable
-private fun MixSheetEdge(seedTitle: String?, onOpen: () -> Unit, modifier: Modifier) {
+private fun MixSheetEdge(seedTitle: String?, onOpen: () -> Unit, wide: Boolean, enabled: Boolean, modifier: Modifier) {
     val title = seedTitle?.let { highlighted(stringResource(R.string.player_mix_title, "\u0000"), it) }
         ?: AnnotatedString(stringResource(R.string.player_mix_next))
     Column(
         modifier
             .fillMaxWidth()
-            .height(MixPeekHeight)
-            .clickable(onClickLabel = stringResource(R.string.player_mix_open), onClick = onOpen),
+            .height(if (wide) MixPeekHeightWide else MixPeekHeight)
+            .then(if (wide) Modifier.wrapContentWidth().clip(RoundedCornerShape(24.dp)) else Modifier)
+            // Sin el modificador, y no solo desactivado: así el toque llega a lo que hay debajo.
+            .then(if (enabled) Modifier.clickable(onClickLabel = stringResource(R.string.player_mix_open), onClick = onOpen) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 12.dp))
         Box(
             Modifier
                 .size(width = 32.dp, height = 4.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 14.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
@@ -227,7 +249,9 @@ private fun MixList(
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = bottom),
-        modifier = Modifier.fillMaxSize().nestedScroll(nestedScroll),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScroll),
     ) {
         itemsIndexed(mix) { index, song ->
             // Por posición: si la misma canción aparece dos veces, solo se resalta la que suena.

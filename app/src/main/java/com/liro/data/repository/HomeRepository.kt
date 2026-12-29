@@ -2,7 +2,6 @@ package com.liro.data.repository
 
 import com.liro.data.remote.youtube.YoutubeDataSource
 import com.liro.model.CommunityPlaylist
-import com.liro.model.ListenedMix
 import com.liro.model.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -68,15 +67,13 @@ open class HomeRepository @Inject constructor(
     }
 
     /** Tu mix: tus últimas escuchas al principio, intercaladas con el mix de algunas de ellas. Vacío sin historial. */
-    open suspend fun mixes(): ListenedMix = coroutineScope {
+    open suspend fun mixes(): List<Song> = coroutineScope {
         val recent = listening.recent.first()
-        if (recent.isEmpty()) return@coroutineScope ListenedMix()
+        if (recent.isEmpty()) return@coroutineScope emptyList()
         val frequent = listening.frequent(HISTORY).first()
         val taste = Taste(frequent, favorites.songs.first())
         val recommended = mixesOf(recent.shuffled().take(MIX_SEEDS))
-        val songs = youtube.withHdArtwork(listenedSongs(recent, recommended, taste))
-        val plays = frequent.associate { (song, plays) -> song.key to plays }
-        ListenedMix(songs, recent.mapNotNull { song -> plays[song.key]?.let { song.url to it } }.toMap())
+        youtube.withHdArtwork(listenedSongs(recent, recommended, taste))
     }
 
     /** Los mixes de YouTube de [seeds], por turnos. Uno que falla no impide los demás. */

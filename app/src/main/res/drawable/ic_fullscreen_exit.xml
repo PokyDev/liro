@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cuatro esquinas hacia dentro (salir de pantalla completa), pareja de ic_fullscreen. Trazo de 2 con extremos redondeados. Lo tiñe Compose. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M9,4 V7 A2,2 0 0 1 7,9 H4 M20,9 H17 A2,2 0 0 1 15,7 V4 M15,20 V17 A2,2 0 0 1 17,15 H20 M4,15 H7 A2,2 0 0 1 9,17 V20" />
+</vector>

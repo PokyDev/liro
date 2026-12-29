@@ -131,7 +131,6 @@ enum class CarouselStyle { Dots, Card }
 /**
  * Carrusel de canciones: hasta 5 páginas de [ROWS_PER_PAGE] filas que se deslizan con el dedo, con el indicador y las
  * flechas debajo. Todas las páginas miden lo mismo (la última rellena con huecos): cambiar de página no mueve la lista.
- * [plays]: escuchas por URL, para las que ya escuchaste.
  */
 @Composable
 fun SongCarousel(
@@ -139,7 +138,6 @@ fun SongCarousel(
     style: CarouselStyle,
     actions: SongRowActions,
     modifier: Modifier = Modifier,
-    plays: Map<String, Int> = emptyMap(),
 ) {
     val pages = songs.chunked(ROWS_PER_PAGE)
     val pagerState = rememberPagerState { pages.size }
@@ -167,7 +165,6 @@ fun SongCarousel(
                         selecting = actions.selected.isNotEmpty(),
                         onToggle = { actions.onToggleSelected(song) },
                         onClick = { actions.onPlay(songs, page * ROWS_PER_PAGE + row) },
-                        plays = plays[song.url],
                         favorite = actions.favorite?.let { f -> { hidden -> f(song, hidden) } },
                     )
                 }

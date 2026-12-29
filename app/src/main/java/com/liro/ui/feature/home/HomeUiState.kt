@@ -2,7 +2,6 @@ package com.liro.ui.feature.home
 
 import com.liro.model.CommunityPlaylist
 import com.liro.model.HomeSection
-import com.liro.model.ListenedMix
 import com.liro.model.Song
 
 data class HomeUiState(
@@ -10,7 +9,7 @@ data class HomeUiState(
     val order: List<HomeSection> = HomeSection.entries,
     val forYou: SectionState<List<Song>> = SectionState.Loading,
     val community: SectionState<List<CommunityPlaylist>> = SectionState.Loading,
-    val mixes: SectionState<ListenedMix> = SectionState.Loading,
+    val mixes: SectionState<List<Song>> = SectionState.Loading,
     /** Deslizar hacia abajo: lo de antes sigue a la vista hasta que llega lo nuevo. */
     val refreshing: Boolean = false,
     /** Canciones marcadas para descargar, por URL (la misma en dos secciones es una sola marca). */

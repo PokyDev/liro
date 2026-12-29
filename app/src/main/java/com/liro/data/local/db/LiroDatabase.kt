@@ -15,12 +15,14 @@ import com.liro.data.local.db.entity.PlaylistSongEntity
 import com.liro.data.local.db.dao.SongDao
 import com.liro.data.local.db.entity.PlayEntity
 import com.liro.data.local.db.dao.SongKindDao
+import com.liro.data.local.db.dao.SongStatsDao
 import com.liro.data.local.db.entity.SongEntity
 import com.liro.data.local.db.entity.SongKindEntity
+import com.liro.data.local.db.entity.SongStatsEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, SongKindEntity::class],
-    version = 9,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, SongKindEntity::class, SongStatsEntity::class],
+    version = 10,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
@@ -30,8 +32,20 @@ abstract class LiroDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun songKindDao(): SongKindDao
+    abstract fun songStatsDao(): SongStatsDao
 
     companion object {
+        /** v10: vistas y likes de cualquier canción. Los de las descargadas ya se tenían: valen hasta que se pidan otra vez. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `song_stats` (`url` TEXT NOT NULL, `views` INTEGER NOT NULL, " +
+                        "`likes` INTEGER NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`url`))",
+                )
+                db.execSQL("INSERT INTO `song_stats` SELECT `url`, `viewCount`, `likeCount`, 0 FROM `songs`")
+            }
+        }
+
         /** v9: qué canciones son videos musicales. */
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {

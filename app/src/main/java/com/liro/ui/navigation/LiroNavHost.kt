@@ -1,5 +1,6 @@
 package com.liro.ui.navigation
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -53,16 +54,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.sign
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -84,6 +90,7 @@ import com.liro.ui.components.SongKinds
 import com.liro.ui.components.SongKindsViewModel
 import com.liro.ui.components.NowPlaying
 import com.liro.ui.components.MiniPlayer
+import com.liro.ui.components.DownloadControls
 import com.liro.ui.components.FavoriteButton
 import com.liro.ui.components.FavoriteIconSize
 import androidx.compose.animation.fadeIn
@@ -144,6 +151,8 @@ fun LiroNavHost(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // La canción que suena es la del PlayerViewModel; aquí solo se decide si se ve el detalle o el mini-player.
     var showPlayer by rememberSaveable { mutableStateOf(false) }
+    // El detalle en horizontal, a petición. No se guarda: la app siempre empieza en vertical.
+    var fullscreen by remember { mutableStateOf(false) }
 
     val searchViewModel: SearchViewModel = hiltViewModel()
     val search by searchViewModel.uiState.collectAsStateWithLifecycle()
@@ -157,10 +166,11 @@ fun LiroNavHost(
     val nowPlaying = remember {
         derivedStateOf { playerState.value.let { NowPlaying(it.song?.url, it.isPlaying || it.isLoading) } }
     }
-    // Sin `by`: cada fila lee si la suya es video; saber de otra no recompone las listas.
+    // Sin `by`: cada fila lee lo suyo (si es video, vistas y likes); saber de otra no recompone las listas.
     val kindsViewModel: SongKindsViewModel = hiltViewModel()
     val videoUrls = kindsViewModel.videoUrls.collectAsStateWithLifecycle()
-    val songKinds = remember(kindsViewModel) { SongKinds(videoUrls, kindsViewModel::onShown) }
+    val songStats = kindsViewModel.stats.collectAsStateWithLifecycle()
+    val songKinds = remember(kindsViewModel) { SongKinds(videoUrls, songStats, kindsViewModel::onShown) }
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val libraryState = libraryViewModel.uiState.collectAsStateWithLifecycle()
     val library by libraryState
@@ -254,6 +264,8 @@ fun LiroNavHost(
     BackHandler(enabled = showSettings) { showSettings = false }
     // Back en el detalle lo minimiza: la música sigue en el mini-player.
     BackHandler(enabled = showPlayer) { showPlayer = false }
+    // En pantalla completa, antes vuelve a vertical.
+    BackHandler(enabled = showPlayer && fullscreen) { fullscreen = false }
 
     val dismissOnTap = remember { DismissOnTapState() }
     // Derivado: leer playerState aquí recompondría todo el NavHost con cada frame de las ondas.
@@ -280,27 +292,45 @@ fun LiroNavHost(
     // Dentro del detalle: reproductor, portada o lista del mix. Subir desde el reproductor recorre las anclas; bajar las
     // deshace y, ya en el reproductor, lo minimiza como antes.
     val mixSheet = remember { MixSheetState(scope, dismissVelocity) }
-    mixSheet.stepPx = sheetHeight / 2f
     val clipHost = remember { { clipHostOf(playerShown.value, mixSheet.value) } }
     // Hora, batería y botones del sistema: claros sobre el reproductor a pantalla llena; si no, según el tema de la app, que
     // puede no ser el del sistema.
     val lightBars by remember(darkTheme) {
         derivedStateOf { !darkTheme && !(hasSong && playerShown.value > 0.5f && mixSheet.value < 0.5f) }
     }
-    val window = LocalActivity.current?.window
-    LaunchedEffect(window, lightBars) {
+    val activity = LocalActivity.current
+    val window = activity?.window
+    // También en cada giro: enableEdgeToEdge los vuelve a poner entonces según el tema del sistema.
+    LaunchedEffect(window, lightBars, LocalConfiguration.current) {
         if (window != null) WindowCompat.getInsetsController(window, window.decorView).run {
             isAppearanceLightStatusBars = lightBars
             isAppearanceLightNavigationBars = lightBars
         }
     }
+    LaunchedEffect(activity, fullscreen) {
+        if (activity == null) return@LaunchedEffect
+        // Los dos lados horizontales valen; fuera de la pantalla completa, la app es vertical.
+        activity.requestedOrientation =
+            if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).run {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (fullscreen) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    // El layout del detalle no cambia al pulsar el botón, sino cuando la pantalla ya giró. En tablets y en multiventana Android no
+    // hace caso de la orientación pedida: ahí manda el botón.
+    val rotates = LocalConfiguration.current.smallestScreenWidthDp < TABLET_WIDTH_DP && activity?.isInMultiWindowMode != true
+    val screen = LocalWindowInfo.current.containerSize
+    val landscape = if (rotates) screen.width > screen.height else fullscreen
+    mixSheet.singleStep = landscape
+    if (!landscape) mixSheet.stepPx = sheetHeight / 2f // en horizontal lo dice PlayerScreen: la hoja recorre menos
     // Después del de showPlayer, para ganarle: Back baja un ancla (lista → portada → reproductor) antes de minimizar.
-    BackHandler(enabled = showPlayer && mixSheet.target > 0) { mixSheet.animateTo(mixSheet.target - 1) }
+    BackHandler(enabled = showPlayer && mixSheet.target > 0) { mixSheet.back() }
     val detailDrag = rememberDraggableState { delta ->
         // Un gesto que empezó en la hoja sigue siendo de la hoja hasta soltarlo (no minimiza a medio camino).
         if (mixSheet.dragging || mixSheet.value > 0f || (delta < 0f && playerShown.value >= 1f)) {
             mixSheet.drag(delta)
-        } else {
+        } else if (!fullscreen && !landscape) { // en pantalla completa solo cierra el botón: bajar es pedir las notificaciones
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 playerShown.snapTo((playerShown.value - delta / sheetHeight).coerceIn(0f, 1f))
             }
@@ -308,11 +338,21 @@ fun LiroNavHost(
     }
     // Fuera del Box: llega a las pestañas y también a la lista del mix del detalle.
     CompositionLocalProvider(LocalNowPlaying provides nowPlaying, LocalSongKinds provides songKinds) {
-    Box(Modifier.fillMaxSize()) {
+    // Las medidas de las pestañas en vertical: tumbadas no se ven, así que ni se vuelven a medir ni se colocan (y miniBounds, a
+    // donde se encoge el detalle, sigue valiendo al volver).
+    val portrait = remember { arrayOfNulls<Constraints>(1) }
+    // Al cerrar en pantalla completa, el detalle baja sobre un fondo liso y luego gira.
+    Box(Modifier.fillMaxSize().then(if (landscape) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)) {
         CompositionLocalProvider(LocalDismissOnTap provides dismissOnTap, LocalMiniPlayerInset provides miniPlayerInset) {
         Scaffold(
             // Con algo marcado, tocar fuera solo suelta la selección (como Back).
-            modifier = Modifier.dismissOnTap(
+            modifier = Modifier.layout { measurable, constraints ->
+                // Mira también las medidas: al girar, pueden llegar antes que [landscape].
+                val hidden = landscape || (rotates && constraints.maxWidth > constraints.maxHeight)
+                if (!hidden) portrait[0] = constraints
+                val placeable = measurable.measure(portrait[0] ?: constraints)
+                layout(constraints.maxWidth, constraints.maxHeight) { if (!hidden) placeable.place(0, 0) }
+            }.dismissOnTap(
                 state = dismissOnTap,
                 enabled = ((onLibraryTab && library.isSelecting) || (onFavoritesTab && favorites.isSelecting) || downloadSelecting) && !showSettings && !showPlayer,
             ) {
@@ -667,9 +707,13 @@ fun LiroNavHost(
             SettingsRoute(darkTheme = darkTheme, onToggleTheme = onToggleTheme, onBack = { showSettings = false })
         }
         LaunchedEffect(showPlayer && hasSong) {
+            if (!hasSong) fullscreen = false // sin canción no hay detalle que bajar
             playerShown.animateTo(if (showPlayer && hasSong) 1f else 0f, sheetSpring)
             // Ya oculto, la próxima vez abre en el reproductor.
-            if (!(showPlayer && hasSong)) mixSheet.reset()
+            if (!(showPlayer && hasSong)) {
+                fullscreen = false
+                mixSheet.reset()
+            }
         }
         // Velo sobre lo de debajo mientras el detalle crece o se arrastra; solo se dibuja, no recibe toques.
         if (hasSong) Box(
@@ -686,6 +730,12 @@ fun LiroNavHost(
                         val p = playerShown.value
                         val w = placeable.width.toFloat()
                         val h = placeable.height.toFloat()
+                        // En pantalla completa no hay mini-player al que encogerse: baja entero.
+                        if (landscape) {
+                            translationY = (1f - p) * h
+                            clip = true // la imagen inmersiva es más alta que la pantalla
+                            return@placeWithLayer
+                        }
                         // Sin mini-player medido (p. ej. desde la notificación), sube desde abajo.
                         val mini = miniBounds.takeIf { it.width > 0f } ?: Rect(0f, h, w, h)
                         // Escala uniforme hasta el ancho de la tarjeta (sin deformar) y recorte del alto: la pantalla se
@@ -712,19 +762,31 @@ fun LiroNavHost(
                 darkTheme = darkTheme,
                 onBack = { showPlayer = false },
                 onToggleTheme = onToggleTheme,
-                downloadState = playingSong?.let { library.downloads[it.url] },
-                downloadArmed = playingSong != null && library.armedUrl == playingSong?.url,
-                onDownloadClick = { playingSong?.let(libraryViewModel::onDownloadClick) },
-                onCancelDownload = { playingSong?.let(libraryViewModel::onCancelDownload) },
+                fullscreen = fullscreen,
+                landscape = landscape,
+                onToggleFullscreen = {
+                    fullscreen = !fullscreen
+                    mixSheet.animateTo(0)
+                },
                 favorite = favorite,
-                songFavorite = { heart(it, false, PLAYER_FAVORITE_ICON) },
+                songActions = { song ->
+                    val download by remember(song.url) { derivedStateOf { libraryState.value.downloads[song.url] } }
+                    val armed by remember(song.url) { derivedStateOf { libraryState.value.armedUrl == song.url } }
+                    DownloadControls(
+                        state = download,
+                        armed = armed,
+                        onDownloadClick = { libraryViewModel.onDownloadClick(song) },
+                        onCancelClick = { libraryViewModel.onCancelDownload(song) },
+                    )
+                    heart(song, false, PLAYER_FAVORITE_ICON)
+                },
                 modifier = Modifier.draggable(
                     state = detailDrag,
                     orientation = Orientation.Vertical,
                     onDragStopped = { velocity ->
                         if (mixSheet.dragging) {
                             mixSheet.settle(velocity)
-                        } else {
+                        } else if (!fullscreen && !landscape) {
                             // Bajada más allá de un cuarto o gesto rápido: se minimiza desde donde quedó el dedo. Si no, vuelve arriba.
                             showPlayer = !(playerShown.value < 0.75f || velocity > dismissVelocity)
                             playerShown.animateTo(if (showPlayer) 1f else 0f, sheetSpring)
@@ -737,12 +799,13 @@ fun LiroNavHost(
     }
 }
 
+private const val TABLET_WIDTH_DP = 600
 private const val KEYBOARD_HIDE_TIMEOUT_MS = 500L
 private const val SONG_LOAD_TIMEOUT_MS = 500L
 private val SHEET_DISMISS_VELOCITY = 1000.dp
 private const val SCRIM_ALPHA = 0.32f
 private const val OPEN_FRACTION = 0.25f // deslizando el mini-player hacia arriba, pasado esto el detalle se abre
-private val PLAYER_FAVORITE_ICON = 28.dp // a la escala del título del detalle
+private val PLAYER_FAVORITE_ICON = 24.dp // como el de descargar, a su lado
 
 /** Opacidad del detalle (y la inversa, la del mini-player): se cruzan en el primer 30 % del recorrido. */
 private fun crossfade(p: Float) = (p / 0.3f).coerceIn(0f, 1f)

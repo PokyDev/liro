@@ -7,6 +7,7 @@
     <string name="back">Volver</string>
     <string name="player_hide">Ocultar reproductor</string>
     <string name="player_immersive">Modo inmersivo</string>
+    <string name="player_fullscreen">Pantalla completa</string>
 
     <!-- Pestañas: la barra solo muestra iconos, estos textos son para TalkBack -->
     <string name="tab_home">Inicio</string>

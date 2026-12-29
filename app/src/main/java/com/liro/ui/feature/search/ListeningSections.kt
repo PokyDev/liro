@@ -84,14 +84,13 @@ fun ListeningSections(
         }
         if (top.isNotEmpty()) {
             sectionHeader("top", R.string.search_top_songs, R.string.search_for_you)
-            itemsIndexed(favorites.songs, key = { _, (song, _) -> "top-${song.url}" }) { index, (song, plays) ->
+            itemsIndexed(favorites.songs, key = { _, (song, _) -> "top-${song.url}" }) { index, (song, _) ->
                 SelectableSongRow(
                     song = song,
                     selected = song.url in selected,
                     selecting = selected.isNotEmpty(),
                     onToggle = { onToggleSelected(song) },
                     onClick = { onSongClick(song, top) },
-                    plays = plays,
                     // El puesto va justo antes del botón; sin botón, al final de la fila.
                     favorite = favorite?.let { { hidden -> Rank(index + 1); it(song, hidden) } },
                     trailing = if (favorite == null) ({ Rank(index + 1) }) else null,

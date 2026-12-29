@@ -10,6 +10,7 @@ import com.liro.model.THUMBNAIL_PX
 import com.liro.model.resizeArtwork
 import com.liro.model.SongDetails
 import com.liro.model.SongPage
+import com.liro.model.SongStats
 import com.liro.model.SongUnavailableException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -212,6 +213,23 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
     }
 
     /**
+     * Vistas y likes de [id], también de las pistas de audio; null si YouTube no la conoce. La máscara recorta la respuesta
+     * de la página del vídeo (~400 KB) a esos dos textos (~300 bytes); en inglés, para leerlos siempre igual.
+     */
+    suspend fun getStats(id: String): SongStats? = withContext(Dispatchers.IO) {
+        val body = """{"context":{"client":{"clientName":"WEB","clientVersion":"$WEB_CLIENT_VERSION","hl":"en"}},"videoId":"$id"}"""
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+            .header("X-Goog-FieldMask", STATS_FIELDS)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("next ${response.code}")
+            parseStats(response.body.string())
+        }
+    }
+
+    /**
      * Las canciones de listas de vídeos traen miniaturas de 336×188: estiradas en el detalle se ven borrosas. YouTube
      * publica la del vídeo a 1280×720 (`maxresdefault`), pero no en todos los vídeos: se comprueba antes de usarla.
      * Las comprobaciones van en paralelo: una página del mix trae ~25 canciones.
@@ -245,6 +263,11 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
 
     private companion object {
         const val MUSIC_CLIENT_VERSION = "1.20260901.01.00"
+        const val WEB_CLIENT_VERSION = "2.20260901.01.00"
+        const val STATS_FIELDS = "contents.twoColumnWatchNextResults.results.results.contents.videoPrimaryInfoRenderer(" +
+            "viewCount.videoViewCountRenderer.viewCount," +
+            "videoActions.menuRenderer.topLevelButtons.segmentedLikeDislikeButtonViewModel.likeButtonViewModel.likeButtonViewModel" +
+            ".toggleButtonViewModel.toggleButtonViewModel.defaultButtonViewModel.buttonViewModel.accessibilityText)"
         const val ARTWORK_PX = 544 // portada grande del detalle
         val VIDEO_THUMBNAIL = Regex("""i\.ytimg\.com/vi/([^/]+)/""")
         const val HD_ARTWORK = "maxresdefault.jpg"
@@ -281,6 +304,15 @@ internal fun parseVideoKinds(json: String, ids: Collection<String>): Map<String,
 private val VIDEO_KIND = Regex(
     """"videoId":"([\w-]{11})"[^{}]*"watchEndpointMusicSupportedConfigs":\{"watchEndpointMusicConfig":\{[^}]*"musicVideoType":"MUSIC_VIDEO_TYPE_(\w+)"""",
 )
+
+/** De la respuesta de `next`: «148,437,765 views» y «like this video along with 1,354,886 other people». */
+internal fun parseStats(json: String): SongStats? {
+    fun number(regex: Regex) = regex.find(json)?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull() ?: -1
+    return SongStats(views = number(VIEWS), likes = number(LIKES)).takeIf { it.views >= 0 || it.likes >= 0 }
+}
+
+private val VIEWS = Regex(""""([\d,]+) views?"""")
+private val LIKES = Regex("""along with ([\d,]+) other""")
 
 internal data class ClipFormat(val url: String, val codec: String, val height: Int) {
     val bytes: Long = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.get(1)?.toLongOrNull() ?: 0

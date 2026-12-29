@@ -15,6 +15,3 @@ data class CommunityPlaylist(
     /** Las portadas del mosaico: las de las primeras canciones. */
     val covers: List<String> get() = songs.take(4).mapNotNull { it.artworkUrl ?: it.thumbnailUrl }
 }
-
-/** Tu mix: tus últimas escuchas mezcladas con recomendadas. [plays] son las escuchas de las tuyas, por URL. */
-data class ListenedMix(val songs: List<Song> = emptyList(), val plays: Map<String, Int> = emptyMap())

@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.model.CommunityPlaylist
 import com.liro.model.HomeSection
-import com.liro.model.ListenedMix
 import com.liro.model.Song
 import com.liro.ui.components.EmptyState
 import com.liro.ui.components.PlayButton
@@ -135,13 +134,13 @@ private fun LazyListScope.community(
 }
 
 private fun LazyListScope.mixes(
-    state: SectionState<ListenedMix>,
+    state: SectionState<List<Song>>,
     actions: SongRowActions,
     alpha: () -> Float,
     onRetry: () -> Unit,
 ) {
     // Sin historial no hay de dónde armarlo: la sección no se muestra.
-    if (state is SectionState.Ready && state.data.songs.isEmpty()) return
+    if (state is SectionState.Ready && state.data.isEmpty()) return
     item(key = HomeSection.MIXES) {
         val title = stringResource(R.string.home_mixes)
         Column(Modifier.animateItem()) {
@@ -149,13 +148,13 @@ private fun LazyListScope.mixes(
                 title = title,
                 subtitle = null,
                 icon = R.drawable.ic_history,
-                action = (state as? SectionState.Ready)?.let { ready -> { PlayButton(title) { actions.onPlay(ready.data.songs, 0) } } },
+                action = (state as? SectionState.Ready)?.let { ready -> { PlayButton(title) { actions.onPlay(ready.data, 0) } } },
             )
             when (state) {
                 SectionState.Loading -> SongCarouselPlaceholder(alpha)
                 SectionState.Error -> SectionError(onRetry)
                 is SectionState.Ready -> key(state.data) {
-                    SongCarousel(state.data.songs, CarouselStyle.Card, actions, plays = state.data.plays)
+                    SongCarousel(state.data, CarouselStyle.Card, actions)
                 }
             }
         }
@@ -169,7 +168,7 @@ private val previewState = HomeUiState(
     community = SectionState.Ready(
         List(3) { CommunityPlaylist("p$it", "Reggaetón para entrenar sin parar", "Laura M.", 48, previewSongs.take(12)) },
     ),
-    mixes = SectionState.Ready(ListenedMix(previewSongs.reversed(), mapOf("s19" to 7, "s17" to 3))),
+    mixes = SectionState.Ready(previewSongs.reversed()),
 )
 
 @Composable

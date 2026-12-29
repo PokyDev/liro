@@ -9,7 +9,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,13 +23,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,22 +63,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -97,9 +93,10 @@ import com.liro.ui.components.Artwork
 import com.liro.ui.components.ClipHost
 import com.liro.ui.components.ClipSurface
 import com.liro.ui.components.ClipToggle
-import com.liro.ui.components.ClipToggleWidth
 import com.liro.ui.components.ClipErrorNotice
 import com.liro.ui.components.DownloadControls
+import com.liro.ui.components.FavoriteButton
+import com.liro.ui.components.FullscreenButton
 import com.liro.ui.components.HeaderBar
 import com.liro.ui.components.ImmersiveButton
 import com.liro.ui.components.MiniPlayer
@@ -108,11 +105,11 @@ import com.liro.ui.components.PlayPauseButton
 import com.liro.ui.components.SkipButton
 import com.liro.ui.components.Waveform
 import com.liro.ui.components.ThemeToggleButton
-import com.liro.ui.components.formatCount
 import com.liro.ui.components.AlternativeBadge
 import com.liro.ui.components.PlaybackIssueNotice
 import com.liro.ui.components.Progress
-import com.liro.ui.components.viewsLabel
+import com.liro.ui.components.Stat
+import com.liro.ui.components.shrinkToFit
 import com.liro.ui.theme.Charcoal
 import com.liro.ui.theme.ImmersiveTheme
 import com.liro.ui.theme.LiroTheme
@@ -131,14 +128,14 @@ fun PlayerRoute(
     darkTheme: Boolean,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
-    downloadState: DownloadState?,
-    downloadArmed: Boolean,
-    onDownloadClick: () -> Unit,
-    onCancelDownload: () -> Unit,
+    /** El usuario pidió pantalla completa; [landscape]: la pantalla ya giró y el layout es el horizontal. */
+    fullscreen: Boolean,
+    landscape: Boolean,
+    onToggleFullscreen: () -> Unit,
     /** El corazón de las filas del mix; recibe si se oculta. */
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
-    /** El corazón grande, junto al título. */
-    songFavorite: (@Composable (Song) -> Unit)? = null,
+    /** Descargar y el corazón, en la fila de vistas y likes. */
+    songActions: @Composable (Song) -> Unit = {},
     /** Lleva el arrastre vertical: funciona desde cualquier punto de la pantalla. */
     modifier: Modifier = Modifier,
 ) {
@@ -166,14 +163,11 @@ fun PlayerRoute(
         mix = { mixSheet.value },
         mixNestedScroll = mixSheet.nestedScroll,
         onMixAnchor = mixSheet::animateTo,
+        onSheetTravel = { mixSheet.stepPx = it / 2f },
         onMixSongClick = viewModel::onMixSongClick,
         darkTheme = darkTheme,
         onBack = onBack,
         onToggleTheme = onToggleTheme,
-        downloadState = downloadState,
-        downloadArmed = downloadArmed,
-        onDownloadClick = onDownloadClick,
-        onCancelDownload = onCancelDownload,
         onPlayPause = viewModel::onPlayPause,
         onPrevious = viewModel::onPrevious,
         onNext = viewModel::onNext,
@@ -184,8 +178,11 @@ fun PlayerRoute(
         onToggleMiniCompact = viewModel::onToggleMiniCompact,
         onClose = viewModel::onClose,
         favorite = favorite,
-        songFavorite = songFavorite,
+        songActions = songActions,
         onToggleImmersive = viewModel::onToggleImmersive,
+        fullscreen = fullscreen,
+        landscape = landscape,
+        onToggleFullscreen = onToggleFullscreen,
         onVideoModeSelected = viewModel::onVideoModeSelected,
         clipHost = clipHost,
         clipProgress = { live.value.clipProgress },
@@ -201,6 +198,8 @@ fun PlayerRoute(
  * 1: la imagen se recoge en un cuadro a todo el ancho bajo el header y se funde con el fondo por arriba y por abajo; título y artista
  * quedan encima, las ondas se van y barra y controles suben para que asome la lista del mix (que ya se desplaza).
  * 2: el reproductor se va, arriba aparece el mini-player y la hoja sube con la lista del mix.
+ * En pantalla completa ([landscape]) la imagen y la hoja son las mismas y no se vuelven a crear (el video no se corta): cambia
+ * lo que va encima ([FullscreenControls]) y de 0 se pasa a 2, sin la portada en medio.
  * Todo lo que sigue al dedo se lee en la capa o al colocar ([mix] es una lambda), nunca al componer.
  */
 @Composable
@@ -216,10 +215,6 @@ fun PlayerScreen(
     darkTheme: Boolean,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
-    downloadState: DownloadState?,
-    downloadArmed: Boolean,
-    onDownloadClick: () -> Unit,
-    onCancelDownload: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -231,8 +226,13 @@ fun PlayerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
-    songFavorite: (@Composable (Song) -> Unit)? = null,
+    songActions: @Composable (Song) -> Unit = {},
     onToggleImmersive: () -> Unit = {},
+    fullscreen: Boolean = false,
+    landscape: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    /** Cuánto recorre la hoja en pantalla completa, para que siga al dedo. */
+    onSheetTravel: (Float) -> Unit = {},
     onVideoModeSelected: (Boolean) -> Unit = {},
     clipHost: () -> ClipHost = { ClipHost.DETAIL },
     clipProgress: () -> Float? = { null },
@@ -252,7 +252,16 @@ fun PlayerScreen(
     LaunchedEffect(mixTouched) { if (mixTouched) showList = true }
     var miniHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val peekPx = with(density) { MixPeekHeight.toPx() } + WindowInsets.navigationBars.getBottom(density)
+    // En pantalla completa el borde se posa sobre la banda de controles; en vertical, abajo del todo.
+    var bandHeight by remember { mutableIntStateOf(0) }
+    val peekPx = with(density) {
+        if (landscape) (MixPeekHeightWide + FullscreenBottomGap).toPx() + bandHeight
+        else MixPeekHeight.toPx() + WindowInsets.navigationBars.getBottom(density)
+    }
+    if (landscape) {
+        val travel = (geo.rootSize.height - miniHeight - peekPx).coerceAtLeast(1f)
+        LaunchedEffect(travel) { onSheetTravel(travel) }
+    }
     val background = MaterialTheme.colorScheme.background
     // El reproductor se ve oscuro también con la app en claro. Los colores cambian a medio camino, con todo ello fundido; con
     // la app en oscuro ya valen, y cambiarlos recompondría la pantalla entera a mitad del gesto.
@@ -261,9 +270,55 @@ fun PlayerScreen(
     val sheetCover = { ((mix() - 0.35f) / 0.3f).coerceIn(0f, 1f) }
     val swap = rememberSongSwap(song, forward, animateSongChange)
     val error = state.details is DetailsState.Error
+    // Al girar, lo de encima de la imagen es otro layout: entra con un fundido (al abrir el detalle, no).
+    val turned = remember { booleanArrayOf(false) }
+    val enter = remember(landscape) { Animatable(if (turned[0]) 0f else 1f).also { turned[0] = true } }
+    LaunchedEffect(enter) { enter.animateTo(1f, tween(TURN_FADE_MS)) }
+    val controls = rememberFullscreenVisibility(
+        clipShown = landscape && state.clipShown,
+        error = error,
+        sheetOpen = mixTouched,
+        playing = state.isPlaying,
+    )
+    // Lo que se ve de los controles en pantalla completa: ocultos, vuelven a la vista al tirar de la hoja.
+    val controlsAlpha = { enter.value * controls.alpha.value }
+    val header = @Composable {
+        PlayerHeader(
+            state = state,
+            fullscreen = fullscreen,
+            landscape = landscape,
+            darkTheme = darkTheme,
+            // Al subir la hoja la imagen va siempre a su cuadro: ahí el modo no se nota, y a pantalla completa no se entra.
+            modesAlpha = { if (landscape) 1f else 1f - (mix() / 0.5f).coerceIn(0f, 1f) },
+            clipProgress = clipProgress,
+            onBack = onBack,
+            onToggleImmersive = onToggleImmersive,
+            onToggleFullscreen = onToggleFullscreen,
+            onToggleTheme = onToggleTheme,
+            onVideoModeSelected = onVideoModeSelected,
+        )
+    }
+    val buttons = @Composable {
+        PlayerButtons(
+            state = state,
+            compact = landscape,
+            onPlayPause = onPlayPause,
+            onPrevious = {
+                forward = false
+                onPrevious()
+            },
+            onNext = {
+                forward = true
+                onNext()
+            },
+            onToggleRepeat = onToggleRepeat,
+            onToggleAutoNext = onToggleAutoNext,
+        )
+    }
     Box(
         modifier
             .fillMaxSize()
+            .then(if (landscape) Modifier.watchTouches(controls) else Modifier)
             .onPlaced {
                 geo.root = it
                 geo.rootSize = it.size
@@ -278,55 +333,40 @@ fun PlayerScreen(
                 state = state,
                 current = current,
                 geo = geo,
-                mix = { mix().coerceIn(0f, 1f) },
+                mix = { if (landscape) 0f else mix().coerceIn(0f, 1f) },
+                landscape = landscape,
                 background = background,
                 clipActive = { current && clipHost() == ClipHost.DETAIL },
                 onAttachClip = onAttachClip,
                 onDetachClip = onDetachClip,
             )
         }
-        ImmersiveTheme(darkScheme) { Scaffold(
+        if (landscape) ImmersiveTheme(true) {
+            FullscreenControls(
+                state = state,
+                swap = swap,
+                // La hoja las tapa al subir.
+                alpha = { controlsAlpha() * (1f - mix().coerceIn(0f, 1f)) },
+                positionMs = positionMs,
+                onImageArea = { geo.free = geo.boundsOf(it) },
+                onBandHeight = { bandHeight = it },
+                onTap = { if (controls.hideable) controls.toggle() },
+                onDoubleTap = { if (mix() == 0f) onToggleImmersive() },
+                onSeek = onSeek,
+                onRetry = onRetry,
+                songActions = songActions,
+                header = header,
+                buttons = buttons,
+            )
+        } else ImmersiveTheme(darkScheme) { Scaffold(
+            modifier = Modifier.graphicsLayer { alpha = enter.value },
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 // Se funde al subir la lista y deja de recibir toques: arriba queda el mini-player.
-                HeaderBar(Modifier.padding(horizontal = 8.dp).fadePlaced { recolor() * (1f - ((mix() - 1f) / 0.5f).coerceIn(0f, 1f)) }) {
-                    var barWidth by remember { mutableIntStateOf(0) }
-                    var actionsWidth by remember { mutableIntStateOf(0) }
-                    Box(Modifier.fillMaxWidth().onSizeChanged { barWidth = it.width }) {
-                        Row {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_down),
-                                    contentDescription = stringResource(R.string.player_hide),
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            // Al subir la hoja la imagen va siempre a su cuadro: ahí el modo no se nota.
-                            ImmersiveButton(
-                                state.immersive,
-                                onToggleImmersive,
-                                Modifier.fadePlaced { 1f - (mix() / 0.5f).coerceIn(0f, 1f) },
-                            )
-                        }
-                        ClipToggle(
-                            state = state.clipButton,
-                            video = state.videoMode,
-                            progress = clipProgress,
-                            onSelect = onVideoModeSelected,
-                            // Centrado; al descargar entra la X de cancelar y se aparta lo justo: con 360 dp cabe entre los
-                            // botones de los dos lados sin hueco de sobra.
-                            modifier = Modifier.align(Alignment.Center).offset {
-                                val end = (barWidth + ClipToggleWidth.roundToPx()) / 2
-                                IntOffset((barWidth - actionsWidth - end).coerceAtMost(0), 0)
-                            },
-                        )
-                        Row(Modifier.align(Alignment.CenterEnd).onSizeChanged { actionsWidth = it.width }) {
-                            DownloadControls(downloadState, downloadArmed, onDownloadClick, onCancelDownload)
-                            ThemeToggleButton(darkTheme, onToggleTheme)
-                        }
-                    }
+                FadePlaced({ recolor() * (1f - ((mix() - 1f) / 0.5f).coerceIn(0f, 1f)) }) {
+                    header()
                 }
             },
         ) { innerPadding ->
@@ -371,8 +411,7 @@ fun PlayerScreen(
                             SongInfo(
                                 song = shown,
                                 details = if (current) state.details else DetailsState.Loading,
-                                statsAlpha = { 1f - mix().coerceIn(0f, 1f) },
-                                favorite = songFavorite,
+                                actions = songActions,
                                 // Con la portada a todo el ancho, título y artista bajan sobre su borde inferior.
                                 modifier = Modifier.graphicsLayer {
                                     val m = mix().coerceIn(0f, 1f)
@@ -383,7 +422,7 @@ fun PlayerScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(8.dp)) // los botones de la fila de arriba ya traen su aire
                 // Barra y controles: con la portada a todo el ancho, las ondas se desvanecen y el resto sube justo bajo
                 // la portada, para dejar sitio a la lista del mix.
                 Box(
@@ -413,80 +452,56 @@ fun PlayerScreen(
                             Progress(positionMs, state.durationMs, onSeek)
                         }
                         Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, state.repeat, onToggleRepeat)
-                            SkipButton(R.drawable.ic_skip_previous, R.string.player_previous, state.hasPrevious) {
-                                forward = false
-                                onPrevious()
-                            }
-                            PlayPauseButton(
-                                isPlaying = state.isPlaying,
-                                isLoading = state.isLoading && !state.isPlaying,
-                                enabled = state.details !is DetailsState.Error,
-                                onClick = onPlayPause,
-                            )
-                            SkipButton(R.drawable.ic_skip_next, R.string.player_next, state.hasNext) {
-                                forward = true
-                                onNext()
-                            }
-                            ModeToggle(
-                                R.drawable.ic_auto_next,
-                                R.string.player_auto_next,
-                                state.autoNext,
-                                onToggleAutoNext,
-                                enabled = state.canAutoNext,
-                            )
-                        }
+                        buttons()
                     }
                 }
             }
         } }
         // Con la lista, arriba: el mismo mini-player de la barra. Tocarlo vuelve al reproductor.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .fadePlaced { ((mix() - 1.5f) / 0.5f).coerceIn(0f, 1f) }
-                .onSizeChanged { miniHeight = it.height }
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .statusBarsPadding(),
-        ) {
-            MiniPlayer(
-                song = song,
-                isPlaying = state.isPlaying,
-                isLoading = state.isLoading && !state.isPlaying,
-                playEnabled = state.details !is DetailsState.Error,
-                levels = levels,
-                positionMs = positionMs,
-                durationMs = state.durationMs,
-                repeat = state.repeat,
-                autoNext = state.autoNext,
-                hasPrevious = state.hasPrevious,
-                hasNext = state.hasNext,
-                canAutoNext = state.canAutoNext,
-                issue = state.issue,
-                recoveryStep = state.recoveryStep,
-                retryAt = state.retryAt,
-                compact = state.miniPlayer?.compact ?: false,
-                onExpand = { onMixAnchor(0) },
-                onPlayPause = onPlayPause,
-                onSeek = onSeek,
-                onPrevious = onPrevious,
-                onNext = onNext,
-                onToggleRepeat = onToggleRepeat,
-                onToggleAutoNext = onToggleAutoNext,
-                onToggleCompact = onToggleMiniCompact,
-                onClose = onClose,
-                clip = if (state.clipWanted) {
-                    { ClipSurface({ clipHost() == ClipHost.DETAIL_MINI }, onAttachClip, onDetachClip, it) }
-                } else {
-                    null
-                },
-                clipAspect = state.clipAspect,
-            )
+        FadePlaced({ ((mix() - 1.5f) / 0.5f).coerceIn(0f, 1f) }) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { miniHeight = it.height }
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    // En pantalla completa no hay barra de estado que respetar.
+                    .then(if (landscape) Modifier else Modifier.statusBarsPadding()),
+            ) {
+                MiniPlayer(
+                    song = song,
+                    isPlaying = state.isPlaying,
+                    isLoading = state.isLoading && !state.isPlaying,
+                    playEnabled = state.details !is DetailsState.Error,
+                    levels = levels,
+                    positionMs = positionMs,
+                    durationMs = state.durationMs,
+                    repeat = state.repeat,
+                    autoNext = state.autoNext,
+                    hasPrevious = state.hasPrevious,
+                    hasNext = state.hasNext,
+                    canAutoNext = state.canAutoNext,
+                    issue = state.issue,
+                    recoveryStep = state.recoveryStep,
+                    retryAt = state.retryAt,
+                    compact = state.miniPlayer?.compact ?: false,
+                    onExpand = { onMixAnchor(0) },
+                    onPlayPause = onPlayPause,
+                    onSeek = onSeek,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onToggleRepeat = onToggleRepeat,
+                    onToggleAutoNext = onToggleAutoNext,
+                    onToggleCompact = onToggleMiniCompact,
+                    onClose = onClose,
+                    clip = if (state.clipWanted) {
+                        { ClipSurface({ clipHost() == ClipHost.DETAIL_MINI }, onAttachClip, onDetachClip, it) }
+                    } else {
+                        null
+                    },
+                    clipAspect = state.clipAspect,
+                    wide = landscape,
+                )
+            }
         }
         // La hoja: medida una vez bajo el mini-player y desplazada en su capa, sin volver a medir mientras se arrastra.
         // Reproductor: solo asoma el borde. Portada: su borde queda justo bajo los controles y la lista asoma.
@@ -504,7 +519,13 @@ fun PlayerScreen(
             favorite = favorite,
             immersive = darkScheme,
             cover = sheetCover,
-            edgeAlpha = recolor,
+            edgeAlpha = {
+                // Con los controles ocultos, el borde vuelve al tirar de él.
+                recolor() * if (landscape) maxOf(controlsAlpha(), (mix() / 0.3f).coerceAtMost(1f)) else enter.value
+            },
+            wide = landscape,
+            listPlaced = { !landscape || mix() > 0f },
+            edgeEnabled = controls.shown,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = with(density) { miniHeight.toDp() })
@@ -513,6 +534,10 @@ fun PlayerScreen(
                     val listTop = miniHeight.toFloat()
                     // Recién medida puede ser más baja que su borde: nunca por encima de la lista.
                     val peekTop = maxOf(listTop, listTop + size.height - peekPx)
+                    if (landscape) {
+                        translationY = lerpFloat(peekTop, listTop, m / 2f) - listTop
+                        return@graphicsLayer
+                    }
                     val coverTop = (geo.sheetTop(error, density) ?: ((listTop + peekTop) / 2f)).coerceIn(listTop, peekTop)
                     val top = if (m <= 1f) lerpFloat(peekTop, coverTop, m) else lerpFloat(coverTop, listTop, m - 1f)
                     translationY = top - listTop
@@ -537,7 +562,7 @@ fun PlayerScreen(
  * las capas solo leen números. Consultar coordenadas desde la capa, en mitad de la colocación, tumbaba la app
  * ("LayoutNode should be attached to an owner").
  */
-private class DetailGeometry {
+internal class DetailGeometry {
     /** Solo se guarda al colocarse; se consulta después, en [boundsOf]. */
     var root: LayoutCoordinates? = null
     var rootSize by mutableStateOf(IntSize.Zero)
@@ -583,6 +608,7 @@ private val WAVE_GAP = 8.dp
  * La imagen de fondo del detalle: la portada y, detrás de ella, el videoclip. Vive en un cuadro tan ancho como la pantalla que
  * se amplía hasta cubrirla entera (los lados quedan fuera) y, con [mix] de 0 a 1, se recoge en su sitio bajo el header.
  * Sin modo inmersivo, los dos se ven enteros en el hueco entre el header y el título.
+ * En pantalla completa el video, si no llena, se ve entero en toda la pantalla: los controles van encima.
  * Apartar la portada es lo que enseña el video: en audio sigue corriendo debajo, y verlo es inmediato.
  */
 @Composable
@@ -592,6 +618,7 @@ private fun Backdrop(
     current: Boolean,
     geo: DetailGeometry,
     mix: () -> Float,
+    landscape: Boolean,
     background: Color,
     clipActive: () -> Boolean,
     onAttachClip: (TextureView) -> Unit,
@@ -615,6 +642,8 @@ private fun Backdrop(
         Box(
             Modifier
                 .fillMaxWidth()
+                // Cuadrada también en horizontal, donde sobresale por arriba y por abajo.
+                .wrapContentHeight(unbounded = true)
                 .aspectRatio(1f)
                 .graphicsLayer {
                     val m = mix()
@@ -623,8 +652,9 @@ private fun Backdrop(
                     translationY = m * (geo.artBottom() - size.height / 2f - geo.rootSize.height / 2f)
                     clip = true
                 }
-                // Con la imagen entera, header y título ya están sobre el fondo: sin velo.
-                .fadeToBackground(background, mix) { fill },
+                // Con la imagen entera, header y título ya están sobre el fondo: sin velo. En pantalla completa lo ponen los
+                // controles, para irse con ellos.
+                .fadeToBackground(background, mix) { if (landscape) 0f else fill },
             contentAlignment = Alignment.Center,
         ) {
             if ((current && state.clipReady) || clipFading) {
@@ -647,18 +677,22 @@ private fun Backdrop(
                             val box = geo.width()
                             // Un píxel de la pantalla, en el cuadro sin ampliar.
                             val px = box / geo.side()
-                            val cover = clipCover(size.width, size.height, bar, lerpFloat(box * px, box, m), box)
-                            val area = free
+                            val root = geo.rootSize
+                            val cover = clipCover(
+                                size.width, size.height, bar, lerpFloat(root.width * px, box, m), lerpFloat(root.height * px, box, m),
+                            )
+                            val hole = free
+                            val area = if (landscape) Rect(0f, 0f, box, root.height.toFloat()) else hole
                             val f = if (area == null) 1f else lerpFloat(fill, 1f, m)
-                            val fit = if (area == null) cover else minOf(box / size.width, area.height / size.height) * px
+                            val fit = if (area == null) cover else clipFit(size.width, size.height, bar, box, area.height) * px
                             scaleX = lerpFloat(fit, cover, f)
                             scaleY = scaleX
                             if (area != null) translationY = (1f - f) * (area.center.y - geo.rootSize.height / 2f) * px
                             alpha = if (f >= 1f) 1f else clipAlpha.coerceAtLeast(0.01f)
                             // En audio, una portada que no llena no lo taparía: se encoge detrás de ella. Sigue dibujándose
                             // (alpha nunca 0): si no, la TextureView deja de consumir fotogramas y alternar no sería inmediato.
-                            if (area != null && f < 1f && clipAlpha == 0f) {
-                                scaleX = artworkScale(area.width, area.height, geo.side(), f) / 2f
+                            if (hole != null && f < 1f && clipAlpha == 0f) {
+                                scaleX = artworkScale(hole.width, hole.height, geo.side(), f) / 2f
                                 scaleY = scaleX
                             }
                             // Tampoco al verlo entero se enseñan las franjas: sobre el fondo se notaría el corte.
@@ -680,7 +714,7 @@ private fun Backdrop(
                         val f = lerpFloat(fill, 1f, mix())
                         if (f >= 1f) return@graphicsLayer
                         val side = geo.side()
-                        val gap = ART_GAP.toPx() // aire bajo el header; hacia el título ya lo hay
+                        val gap = if (landscape) 0f else ART_GAP.toPx() // aire bajo el header; hacia el título ya lo hay
                         scaleX = artworkScale(area.width, area.height - gap, side, f) * lerpFloat(breath / PLAYING_SCALE, 1f, f)
                         scaleY = scaleX
                         val px = size.width / side
@@ -702,6 +736,10 @@ private fun Backdrop(
 internal fun clipCover(width: Float, height: Float, bar: Float, needWidth: Float, needHeight: Float): Float =
     maxOf(needWidth / width, needHeight / (height * (1f - 2 * bar)))
 
+/** Cuánto ampliar un video para que quepa entero, sin contar sus franjas, en [width] × [height] disponibles. */
+internal fun clipFit(width: Float, height: Float, bar: Float, maxWidth: Float, maxHeight: Float): Float =
+    minOf(maxWidth / width, maxHeight / (height * (1f - 2 * bar)))
+
 /**
  * Escala de la portada, que a 1 cubre un cuadro de [side]: con [fill] 0 cabe entera en [width] × [height]; con 1, llena.
  */
@@ -716,7 +754,13 @@ private class WithoutBars(private val bar: Float) : Shape {
 
 /** Lo que queda libre sobre la imagen: el doble toque que alterna el modo inmersivo (TalkBack tiene el botón del header) y, si el clip falla, el aviso. */
 @Composable
-private fun ImageArea(notice: ClipNotice?, onDoubleTap: (() -> Unit)?, alpha: () -> Float, modifier: Modifier) {
+internal fun ImageArea(
+    notice: ClipNotice?,
+    onDoubleTap: (() -> Unit)?,
+    alpha: () -> Float,
+    modifier: Modifier,
+    onTap: (() -> Unit)? = null,
+) {
     // Se recuerda para que el fundido de salida conserve el texto.
     var lastNotice by remember { mutableStateOf<ClipNotice?>(null) }
     if (notice != null) lastNotice = notice
@@ -727,7 +771,12 @@ private fun ImageArea(notice: ClipNotice?, onDoubleTap: (() -> Unit)?, alpha: ()
         finishedListener = { if (it == 0f) lastNotice = null },
     )
     val toggle by rememberUpdatedState(onDoubleTap)
-    val gesture = if (onDoubleTap == null) Modifier else Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { toggle?.invoke() }) }
+    val tap by rememberUpdatedState(onTap)
+    val gesture = if (onDoubleTap == null) {
+        Modifier
+    } else {
+        Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { toggle?.invoke() }, onTap = { tap?.invoke() }) }
+    }
     Box(modifier.then(gesture), contentAlignment = Alignment.Center) {
         lastNotice?.let {
             ClipErrorNotice(
@@ -772,84 +821,152 @@ private fun Modifier.fadeToBackground(background: Color, mix: () -> Float, stren
 
 private const val PLAYING_SCALE = 1.04f
 private const val CLIP_FADE_MS = 300
+private const val TURN_FADE_MS = 250
 
-/** Se coloca solo con [alpha] > 0 (así, invisible, no recibe toques) y se funde con ella; leerla solo recoloca. */
-private fun Modifier.fadePlaced(alpha: () -> Float) = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height) {
-        val a = alpha()
-        if (a > 0f) placeable.placeWithLayer(0, 0) { this.alpha = a }
+/**
+ * Coloca [content] (un solo elemento) solo con [alpha] > 0 (así, invisible, no recibe toques) y lo funde con ella; leerla
+ * solo recoloca. No puede ser un modificador: el nodo se quedaría sin colocar y, si [alpha] cambia con el detalle fuera de
+ * pantalla, Compose no lo repasa al reabrirlo y seguía oculto.
+ */
+@Composable
+internal fun FadePlaced(alpha: () -> Float, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val placeable = measurables.single().measure(constraints)
+        layout(placeable.width, placeable.height) {
+            val a = alpha()
+            if (a > 0f) placeable.placeWithLayer(0, 0) { this.alpha = a }
+        }
     }
 }
 
+/** Título y artista a todo el ancho y, debajo, una fila: vistas y likes a la izquierda, [actions] a la derecha. */
 @Composable
-private fun SongInfo(
-    song: Song,
-    details: DetailsState,
-    statsAlpha: () -> Float,
-    modifier: Modifier = Modifier,
-    favorite: (@Composable (Song) -> Unit)? = null,
-) {
+private fun SongInfo(song: Song, details: DetailsState, actions: @Composable (Song) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
-        // El corazón a la derecha de título y artista; viaja con ellos sobre la portada a todo el ancho.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (favorite != null) {
-                Spacer(Modifier.width(8.dp))
-                favorite(song)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
+        Text(
+            text = song.title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = song.artist,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         val ready = (details as? DetailsState.Ready)?.details
-        val views = ready?.viewCount?.takeIf { it >= 0 } ?: song.viewCount.takeIf { it >= 0 }
-        // Con la portada a todo el ancho, vistas y likes se apartan: título y artista quedan solos sobre ella.
         // Las vistas y likes son de la subida que suena, no de la original: la píldora lo deja claro.
         if (ready?.alternative == true) {
-            AlternativeBadge(Modifier.graphicsLayer { alpha = statsAlpha() })
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
+            AlternativeBadge()
         }
-        // Con el hueco reservado: al llegar los datos, ni el título ni la portada (sin modo inmersivo) saltan.
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.heightIn(min = 20.dp).graphicsLayer { alpha = statsAlpha() },
-        ) {
-            if (views != null) Stat(R.drawable.ic_views, viewsLabel(views))
+        // Los botones de 48 dp dan el alto: al llegar los datos, ni el título ni la portada (sin modo inmersivo) saltan.
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            SongStats(song, ready, Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) { actions(song) }
+        }
+    }
+}
+
+/** Vistas y likes, con los iconos a la medida de descargar y favorito, que van al lado. */
+@Composable
+internal fun SongStats(song: Song, ready: SongDetails?, modifier: Modifier = Modifier) {
+    val views = ready?.viewCount?.takeIf { it >= 0 } ?: song.viewCount
+    Box(modifier) {
+        Row(Modifier.shrinkToFit(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            val style = MaterialTheme.typography.labelLarge
+            if (views >= 0) Stat(R.drawable.ic_views, R.plurals.views, views, style, 24.dp)
             // Los likes solo existen al abrir la canción: entran con un fundido cuando llegan.
             AnimatedVisibility(visible = ready != null && ready.likeCount >= 0, enter = fadeIn(tween(400))) {
-                val likes = ready?.likeCount ?: 0
-                Stat(
-                    R.drawable.ic_like,
-                    pluralStringResource(R.plurals.likes, likes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), formatCount(likes)),
-                )
+                Stat(R.drawable.ic_like, R.plurals.likes, ready?.likeCount ?: 0, style, 24.dp)
             }
         }
     }
 }
 
+/** Ocultar, inmersivo, audio/video (siempre centrado), pantalla completa y tema. */
 @Composable
-private fun Stat(icon: Int, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        // Una línea: sin sitio, partido letra a letra crecía en vertical y le quitaba el alto a la portada.
-        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+private fun PlayerHeader(
+    state: PlayerUiState,
+    fullscreen: Boolean,
+    landscape: Boolean,
+    darkTheme: Boolean,
+    /** La de los dos modos de ver la imagen: inmersivo y pantalla completa. */
+    modesAlpha: () -> Float,
+    clipProgress: () -> Float?,
+    onBack: () -> Unit,
+    onToggleImmersive: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onVideoModeSelected: (Boolean) -> Unit,
+) {
+    // En horizontal, a los bordes: ni barra de estado ni franja de la cámara. Los iconos quedan alineados con la banda.
+    val content = @Composable {
+        Box(Modifier.fillMaxWidth()) {
+            Row {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_down),
+                        contentDescription = stringResource(R.string.player_hide),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                FadePlaced(modesAlpha) { ImmersiveButton(state.immersive, onToggleImmersive) }
+            }
+            ClipToggle(
+                state = state.clipButton,
+                video = state.videoMode,
+                progress = clipProgress,
+                onSelect = onVideoModeSelected,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            Row(Modifier.align(Alignment.CenterEnd)) {
+                FadePlaced(modesAlpha) { FullscreenButton(fullscreen, onToggleFullscreen) }
+                ThemeToggleButton(darkTheme, onToggleTheme)
+            }
+        }
+    }
+    if (landscape) {
+        HeaderBar(Modifier.padding(horizontal = 12.dp), insets = WindowInsets(0)) { content() }
+    } else {
+        HeaderBar(Modifier.padding(horizontal = 8.dp)) { content() }
+    }
+}
+
+/** Repetir, anterior, play, siguiente y avance automático. [compact]: en pantalla completa, juntos y más pequeños. */
+@Composable
+private fun PlayerButtons(
+    state: PlayerUiState,
+    compact: Boolean,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleRepeat: () -> Unit,
+    onToggleAutoNext: () -> Unit,
+) {
+    val skipSize = if (compact) 48.dp else 52.dp
+    Row(
+        modifier = if (compact) Modifier else Modifier.fillMaxWidth(),
+        horizontalArrangement = if (compact) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, state.repeat, onToggleRepeat)
+        SkipButton(R.drawable.ic_skip_previous, R.string.player_previous, state.hasPrevious, size = skipSize, onClick = onPrevious)
+        PlayPauseButton(
+            isPlaying = state.isPlaying,
+            isLoading = state.isLoading && !state.isPlaying,
+            enabled = state.details !is DetailsState.Error,
+            onClick = onPlayPause,
+            size = if (compact) 56.dp else 72.dp,
+            iconSize = if (compact) 28.dp else 32.dp,
+        )
+        SkipButton(R.drawable.ic_skip_next, R.string.player_next, state.hasNext, size = skipSize, onClick = onNext)
+        ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, state.autoNext, onToggleAutoNext, enabled = state.canAutoNext)
     }
 }
 
@@ -877,7 +994,7 @@ private fun rememberSongSwap(song: Song, forward: Boolean, animate: () -> Boolea
 
 /** La imagen y los datos se pintan aparte, pero cambian a la vez. */
 @Stable
-private class SongSwapState(song: Song) {
+internal class SongSwapState(song: Song) {
     // El segundo hueco nace en el primer cambio: al abrir el detalle solo se compone una copia.
     val slots = mutableStateListOf<Song?>(song, null)
     var front by mutableIntStateOf(0)
@@ -887,17 +1004,21 @@ private class SongSwapState(song: Song) {
 
 /** [image]: la nueva se funde encima de la anterior sin moverse; desplazada, dejaría ver el fondo en los bordes. */
 @Composable
-private fun SongSwap(swap: SongSwapState, modifier: Modifier, image: Boolean = false, content: @Composable (Song) -> Unit) {
+internal fun SongSwap(swap: SongSwapState, modifier: Modifier, image: Boolean = false, content: @Composable (Song) -> Unit) {
     Box(modifier) {
         for (slot in 0..1) {
             val shown = swap.slots[slot] ?: continue
             val isFront = slot == swap.front
-            Box(
-                Modifier
+            FadePlaced(
+                // Ni recibe toques: sus botones (la X de cancelar) quedarían, invisibles, bajo los de la canción nueva.
+                alpha = { if (image || isFront || swap.progress.value < 1f) 1f else 0f },
+                modifier = Modifier
                     .fillMaxSize()
                     .zIndex(if (isFront) 1f else 0f)
                     .then(if (isFront) Modifier else Modifier.clearAndSetSemantics {}) // el hueco oculto no se anuncia
-                    .graphicsLayer {
+            ) {
+                Box(
+                    Modifier.graphicsLayer {
                         val p = swap.progress.value
                         if (image) {
                             alpha = if (isFront) p else if (p < 1f) 1f else 0f
@@ -914,7 +1035,8 @@ private fun SongSwap(swap: SongSwapState, modifier: Modifier, image: Boolean = f
                             translationY = -shift * p
                         }
                     },
-            ) { content(shown) }
+                ) { content(shown) }
+            }
         }
     }
 }
@@ -934,8 +1056,16 @@ private fun PlayerScreenLightPreview() = PlayerScreenPreview(darkTheme = false, 
 @Composable
 private fun PlayerScreenMixPreview() = PlayerScreenPreview(darkTheme = true, mix = 2f)
 
+@Preview(name = "Pantalla completa", widthDp = 800, heightDp = 360)
 @Composable
-private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float) {
+private fun PlayerScreenFullscreenPreview() = PlayerScreenPreview(darkTheme = true, mix = 0f, landscape = true)
+
+@Preview(name = "Pantalla completa · lista del mix", widthDp = 800, heightDp = 360)
+@Composable
+private fun PlayerScreenFullscreenMixPreview() = PlayerScreenPreview(darkTheme = false, mix = 2f, landscape = true)
+
+@Composable
+private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boolean = false) {
     val seed = Song("seed", "De música ligera", "Soda Stereo", 212, viewCount = 389_000_000)
     val state = PlayerUiState(
         song = seed,
@@ -965,12 +1095,10 @@ private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float) {
             onMixAnchor = {},
             onMixSongClick = {},
             darkTheme = darkTheme,
+            fullscreen = landscape,
+            landscape = landscape,
             onBack = {},
             onToggleTheme = {},
-            downloadState = DownloadState.Downloading(0.6f),
-            downloadArmed = false,
-            onDownloadClick = {},
-            onCancelDownload = {},
             onPlayPause = {},
             onPrevious = {},
             onNext = {},
@@ -980,6 +1108,10 @@ private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float) {
             onRetry = {},
             onToggleMiniCompact = {},
             onClose = {},
+            songActions = {
+                DownloadControls(DownloadState.Downloading(0.6f), armed = false, onDownloadClick = {}, onCancelClick = {})
+                FavoriteButton(favorite = true, onClick = {}, iconSize = 24.dp)
+            },
         )
     }
 }

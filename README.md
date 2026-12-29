@@ -26,7 +26,9 @@ Requiere Android 8.0 o superior. Liro no está en Google Play porque Google reti
 
 - **Inicio** con las canciones del momento, playlists de la comunidad y mixes según lo que escuchas.
 - **Buscar** canciones y videos musicales de YouTube, con resultados en vivo mientras escribes.
-- **Reproducción en streaming** con reproductor a pantalla completa y mini-player.
+- **Reproducción en streaming** con reproductor grande y mini-player.
+- **Pantalla completa en horizontal** para ver bien el videoclip, con todos los controles a mano.
+- **Vistas, likes y duración** de cada canción en todas las listas.
 - **Videoclip:** en las canciones que son video, cambia entre la portada y el videoclip sin que la música se corte. Para encontrarlas, activa **Video** en el filtro de Buscar. Con datos móviles solo se descarga si lo pides.
 - **Segundo plano:** la música sigue con la pantalla apagada y se controla desde la notificación, la pantalla de bloqueo y los auriculares.
 - **Cola:** anterior, siguiente, repetir y avance automático.

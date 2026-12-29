@@ -11,7 +11,6 @@ import com.liro.data.repository.ListeningRepository
 import com.liro.data.repository.SettingsRepository
 import com.liro.model.CommunityPlaylist
 import com.liro.model.HomeSection
-import com.liro.model.ListenedMix
 import com.liro.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,7 +48,7 @@ class HomeViewModelTest {
         var forYou = List(20) { Song("f$it", "F$it", "A", 200) }
         override suspend fun forYou(): List<Song> = if (online) forYou else error("sin red")
         override suspend fun community(): List<CommunityPlaylist> = if (online) emptyList() else error("sin red")
-        override suspend fun mixes(): ListenedMix = if (online) ListenedMix() else error("sin red")
+        override suspend fun mixes(): List<Song> = if (online) emptyList() else error("sin red")
     }
 
     private class FakeSettings : SettingsRepository(NoDataStore) {
@@ -105,7 +104,7 @@ class HomeViewModelTest {
     fun `sin historial el mix queda listo y vacio, y reintentar una seccion solo carga esa`() = runTest(dispatcher) {
         val viewModel = HomeViewModel(home, settings)
         advanceUntilIdle()
-        assertEquals(ListenedMix(), (viewModel.uiState.value.mixes as SectionState.Ready).data)
+        assertEquals(emptyList<Song>(), (viewModel.uiState.value.mixes as SectionState.Ready).data)
 
         home.forYou = listOf(Song("n", "Nueva", "B", 100))
         viewModel.onRetry(HomeSection.FOR_YOU)
