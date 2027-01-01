@@ -82,6 +82,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     downloadedAt = System.currentTimeMillis(),
                 ),
             )
+            LyricsWorker.enqueue(applicationContext, url)
             Result.success()
         } catch (e: CancellationException) {
             part.delete()

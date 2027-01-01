@@ -17,10 +17,13 @@ open class FavoritesRepository @Inject constructor(private val dao: FavoriteDao)
 
     open val favoriteUrls: Flow<Set<String>> get() = dao.urls().map { it.toSet() }
 
-    /** La más reciente primero. Con sus URLs de página y portadas remotas: se ven aunque no estén descargadas. */
+    /** En el orden del usuario. Con sus URLs de página y portadas remotas: se ven aunque no estén descargadas. */
     open val songs: Flow<List<Song>> get() = dao.songs().map { list -> list.map { it.toSong() } }
 
-    /** Guarda [Song.thumbnailUrl] y [Song.artworkUrl], nunca la portada descargada (se borra con la canción). */
+    /** La más reciente primero, para los gustos: ordenarlas a mano no cambia lo que se recomienda. */
+    open val recent: Flow<List<Song>> get() = dao.recent().map { list -> list.map { it.toSong() } }
+
+    /** Al final de la lista. Guarda [Song.thumbnailUrl] y [Song.artworkUrl], nunca la portada descargada (se borra con la canción). */
     open suspend fun add(song: Song) = dao.insert(
         FavoriteEntity(
             url = song.url,
@@ -30,8 +33,12 @@ open class FavoritesRepository @Inject constructor(private val dao: FavoriteDao)
             thumbnailUrl = song.thumbnailUrl,
             artworkUrl = song.artworkUrl,
             addedAt = System.currentTimeMillis(),
+            position = System.currentTimeMillis(),
         ),
     )
+
+    /** Deja las favoritas en el orden de [urls]. */
+    open suspend fun reorder(urls: List<String>) = dao.reorder(urls)
 
     open suspend fun remove(url: String) = remove(setOf(url))
 

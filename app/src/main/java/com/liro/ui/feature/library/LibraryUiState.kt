@@ -9,7 +9,7 @@ import com.liro.model.StorageInfo
 import com.liro.ui.components.MoveTarget
 
 data class LibraryUiState(
-    /** Todo lo descargado, lo más reciente primero. null mientras Room responde. */
+    /** Todo lo descargado, en el orden del usuario (al principio, el de descarga). null mientras Room responde. */
     val songs: List<Song>? = null,
     /** Todas las carpetas, a cualquier profundidad, la más reciente primero. */
     val folders: List<Folder> = emptyList(),
@@ -110,6 +110,15 @@ data class LibraryUiState(
     fun folderOf(url: String): Long = locations[url]?.folderId ?: Folder.ROOT
 
     fun parents(): Map<Long, Long> = folders.associate { it.id to it.parentId }
+}
+
+/** Las canciones de [urls] (las de una carpeta) en ese orden, en los huecos que ya ocupaban: las demás no se mueven. */
+internal fun List<Song>.reordered(urls: List<String>): List<Song> {
+    val byUrl = associateBy { it.url }
+    val moved = urls.mapNotNull { byUrl[it] }
+    val keys = moved.mapTo(HashSet()) { it.url }
+    val next = moved.iterator()
+    return map { if (it.url in keys) next.next() else it }
 }
 
 data class FolderContent(val songs: Int, val folders: Int)

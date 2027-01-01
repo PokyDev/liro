@@ -76,6 +76,7 @@ import com.liro.model.SongStats
 import com.liro.ui.theme.LiroTheme
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 internal val ThumbnailShape = RoundedCornerShape(8.dp)
 
@@ -105,7 +106,11 @@ fun SongItem(
     val kinds = LocalSongKinds.current
     val isVideo by remember(song.url, kinds) { derivedStateOf { song.url in kinds.videoUrls.value } }
     val stats by remember(song.url, kinds) { derivedStateOf { kinds.stats.value[song.url] } }
-    LaunchedEffect(song.url, kinds) { kinds.onShown(song.url) }
+    LaunchedEffect(song.url, kinds) {
+        kinds.onShown(song.url)
+        delay(SETTLED_MS)
+        kinds.onSettled(song.url)
+    }
     val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
     val nowPlayingLabel = stringResource(R.string.player_mix_now_playing)
     Row(

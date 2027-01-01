@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.liro.data.local.db.LiroDatabase
 import com.liro.data.local.db.dao.FavoriteDao
 import com.liro.data.local.db.dao.FolderDao
+import com.liro.data.local.db.dao.LyricsDao
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.PlaylistDao
 import com.liro.data.local.db.dao.SongDao
@@ -25,7 +26,7 @@ object DatabaseModule {
     @Singleton
     fun database(@ApplicationContext context: Context): LiroDatabase =
         Room.databaseBuilder(context, LiroDatabase::class.java, "liro.db")
-            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7, LiroDatabase.MIGRATION_7_8, LiroDatabase.MIGRATION_8_9, LiroDatabase.MIGRATION_9_10)
+            .addMigrations(LiroDatabase.MIGRATION_1_3, LiroDatabase.MIGRATION_2_3, LiroDatabase.MIGRATION_3_4, LiroDatabase.MIGRATION_4_5, LiroDatabase.MIGRATION_5_6, LiroDatabase.MIGRATION_6_7, LiroDatabase.MIGRATION_7_8, LiroDatabase.MIGRATION_8_9, LiroDatabase.MIGRATION_9_10, LiroDatabase.MIGRATION_10_11, LiroDatabase.MIGRATION_11_12, LiroDatabase.MIGRATION_12_13, LiroDatabase.MIGRATION_13_14)
             .build()
 
     @Provides
@@ -48,4 +49,7 @@ object DatabaseModule {
 
     @Provides
     fun songStatsDao(db: LiroDatabase): SongStatsDao = db.songStatsDao()
+
+    @Provides
+    fun lyricsDao(db: LiroDatabase): LyricsDao = db.lyricsDao()
 }

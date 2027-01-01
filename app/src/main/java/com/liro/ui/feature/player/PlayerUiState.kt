@@ -3,6 +3,7 @@ package com.liro.ui.feature.player
 import com.liro.model.Clip
 import com.liro.model.ClipError
 import com.liro.model.ClipStatus
+import com.liro.model.Lyrics
 import com.liro.model.MiniPlayerLayout
 import com.liro.model.PlaybackIssue
 import com.liro.model.RecoveryStep
@@ -28,12 +29,16 @@ data class PlayerUiState(
     val hasNext: Boolean = false,
     /** La canción está en una lista: el avance automático tiene a dónde ir. */
     val canAutoNext: Boolean = false,
-    /** La cola: el mix de la canción que se tocó, y dónde va (-1 sin canción). */
+    /** La cola y dónde va (-1 sin canción): el mix de la canción que se tocó o, desde la Biblioteca o Favoritos, la lista y su mix. */
     val mix: List<Song> = emptyList(),
     val mixIndex: Int = -1,
+    /** Las primeras de [mix] que son una lista de la Biblioteca o de Favoritos: el usuario las ordena. 0 si se tocó en otro sitio. */
+    val localCount: Int = 0,
+    /** El nombre de esa lista; null = la raíz de la Biblioteca. */
+    val sourceName: String? = null,
     /** La canción de la que salió el mix ("Mix de …"). */
     val mixSeedTitle: String? = null,
-    /** Armando el mix de la canción tocada: la lista muestra filas esqueleto. */
+    /** Armando el mix (de la canción tocada o de la última descargada): la lista muestra filas esqueleto. */
     val mixLoading: Boolean = false,
     /** Por qué no suena y qué hace el reproductor (cuenta atrás hasta [retryAt], reintento, otra versión). */
     val issue: PlaybackIssue? = null,
@@ -55,6 +60,10 @@ data class PlayerUiState(
     /** Franjas negras que ya trae el video: parte del alto que ocupa cada una. */
     val clipLetterbox: Float = 0f,
     val clipNotice: ClipNotice? = null,
+    /** La letra en vez de los controles; se conserva entre canciones. */
+    val lyricsShown: Boolean = false,
+    /** La de [song]; solo se busca con [lyricsShown]. */
+    val lyrics: LyricsState = LyricsState.Loading,
 ) {
     /** El videoclip sustituye a la portada. */
     val clipShown: Boolean get() = clipWanted && clipAspect != null
@@ -77,6 +86,14 @@ internal fun clipButtonOf(clip: Clip?, online: Boolean, noticeShown: Boolean): C
     clip.status is ClipStatus.Loading -> ClipButtonState.LOADING
     clip.status is ClipStatus.Ready || online -> ClipButtonState.AVAILABLE
     else -> ClipButtonState.BLOCKED
+}
+
+sealed interface LyricsState {
+    data object Loading : LyricsState
+    data class Ready(val lyrics: Lyrics) : LyricsState
+    data object Missing : LyricsState
+    /** Sin red, o las fuentes no respondieron. */
+    data object Error : LyricsState
 }
 
 sealed interface DetailsState {

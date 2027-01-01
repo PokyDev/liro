@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -35,7 +36,8 @@ class SongStatsRepository @Inject constructor(
         val fresh = dao.fresh(urls, System.currentTimeMillis() - MAX_AGE_MS).toSet()
         val pending = urls.filter { it !in fresh && inFlight.add(it) }
         try {
-            for (chunk in pending.chunked(PARALLEL)) {
+            for ((index, chunk) in pending.chunked(PARALLEL).withIndex()) {
+                if (index > 0) delay(PAUSE_MS)
                 val results = coroutineScope { chunk.map { url -> async { fetch(url) } }.awaitAll() }
                 if (results.all { it.isFailure }) return
                 dao.insert(results.mapNotNull { it.getOrNull() })
@@ -56,7 +58,9 @@ class SongStatsRepository @Inject constructor(
     }
 
     private companion object {
-        const val PARALLEL = 6
-        val MAX_AGE_MS = TimeUnit.DAYS.toMillis(7)
+        // Despacio: es una petición por canción, y en ráfaga YouTube toma la conexión por un bot.
+        const val PARALLEL = 2
+        const val PAUSE_MS = 1_000L
+        val MAX_AGE_MS = TimeUnit.DAYS.toMillis(30)
     }
 }

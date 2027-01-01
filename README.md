@@ -29,18 +29,19 @@ Requiere Android 8.0 o superior. Liro no está en Google Play porque Google reti
 - **Reproducción en streaming** con reproductor grande y mini-player.
 - **Pantalla completa en horizontal** para ver bien el videoclip, con todos los controles a mano.
 - **Vistas, likes y duración** de cada canción en todas las listas.
+- **Letras sincronizadas** que siguen la canción, también en pantalla completa. Se guardan con cada descarga para verlas sin internet.
 - **Videoclip:** en las canciones que son video, cambia entre la portada y el videoclip sin que la música se corte. Para encontrarlas, activa **Video** en el filtro de Buscar. Con datos móviles solo se descarga si lo pides.
 - **Segundo plano:** la música sigue con la pantalla apagada y se controla desde la notificación, la pantalla de bloqueo y los auriculares.
 - **Cola:** anterior, siguiente, repetir y avance automático.
 - **Descargas** en el almacenamiento privado de la app, en el formato original (m4a/opus) y sin pérdida de calidad.
-- **Biblioteca** offline con las canciones descargadas, para escucharlas sin internet.
-- **Favoritos** con listas de reproducción.
+- **Biblioteca** offline con las canciones descargadas, en carpetas y en el orden que tú decidas.
+- **Favoritos** con listas de reproducción, también en tu orden.
 - **Aviso de versión nueva** y actualización desde la propia app.
 - **Tema claro y oscuro.**
 
 ## Fuera de los planes por ahora
 
-Letras, ecualizador, cuentas, sincronización e iOS.
+Ecualizador, cuentas, sincronización e iOS.
 
 ## Cómo está hecha
 

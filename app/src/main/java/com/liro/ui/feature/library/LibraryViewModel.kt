@@ -277,6 +277,16 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Las canciones de la carpeta abierta quedan en el orden de [urls], también en la cola si es la que suena. La marca se suelta:
+     * la pulsación larga era para moverla. Al momento, para que la fila no vuelva a su sitio mientras Room responde.
+     */
+    fun onReorder(urls: List<String>) {
+        onClearSelection()
+        _uiState.update { it.copy(songs = it.songs?.reordered(urls)) }
+        viewModelScope.launch { repository.reorder(urls) }
+    }
+
     private fun arm(armed: (LibraryUiState) -> LibraryUiState) {
         disarm()
         _uiState.update(armed)

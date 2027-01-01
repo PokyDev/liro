@@ -1,6 +1,8 @@
 package com.liro.ui.navigation
 
 import android.content.pm.ActivityInfo
+import android.provider.Settings
+import android.view.OrientationEventListener
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -65,6 +67,7 @@ import kotlin.math.abs
 import kotlin.math.sign
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -72,10 +75,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liro.R
 import com.liro.model.Folder
 import com.liro.model.Song
+import com.liro.player.QueueSource
 import com.liro.ui.components.ClipHost
 import com.liro.ui.components.ClipSurface
 import com.liro.ui.components.clipHostOf
@@ -124,6 +129,7 @@ import com.liro.ui.feature.search.SearchScreen
 import com.liro.ui.feature.search.SearchViewModel
 import com.liro.ui.feature.settings.SettingsRoute
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -170,7 +176,7 @@ fun LiroNavHost(
     val kindsViewModel: SongKindsViewModel = hiltViewModel()
     val videoUrls = kindsViewModel.videoUrls.collectAsStateWithLifecycle()
     val songStats = kindsViewModel.stats.collectAsStateWithLifecycle()
-    val songKinds = remember(kindsViewModel) { SongKinds(videoUrls, songStats, kindsViewModel::onShown) }
+    val songKinds = remember(kindsViewModel) { SongKinds(videoUrls, songStats, kindsViewModel::onShown, kindsViewModel::onSettled) }
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val libraryState = libraryViewModel.uiState.collectAsStateWithLifecycle()
     val library by libraryState
@@ -208,29 +214,11 @@ fun LiroNavHost(
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     // El audio se resuelve desde el toque; el detalle entra cuando el teclado ya bajó, para no animar dos cosas a la vez.
-    // La cola es el mix de la canción tocada; desde la Biblioteca empieza por su carpeta.
-    // [list]: la sección de Buscar de donde se tocó (recientes, top), o la de Inicio desde la canción tocada (suena en
-    // su orden); null si es un resultado o la Biblioteca.
-    val playSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
-        // Tocar un resultado (no una sección) guarda la búsqueda entre las recientes.
-        if (source == Tab.SEARCH && list == null) searchViewModel.onSaveSearch()
-        when (source) {
-            Tab.LIBRARY -> playerViewModel.load(song, library.songsIn(library.currentFolderId))
-            Tab.HOME, Tab.FAVORITES -> playerViewModel.load(song, list.orEmpty(), keepOrder = true)
-            Tab.SEARCH -> playerViewModel.load(song)
-        }
+    val openPlayer: (Song, play: () -> Unit) -> Unit = { song, play ->
+        play()
         // El mini-player vive sobre la barra, que el teclado tapa.
         keyboard?.hide()
         focusManager.clearFocus()
-    }
-    // El corazón de la fila. Lee su estado por fila: marcar una canción recompone solo su botón, no las listas.
-    val heart: @Composable (Song, Boolean, Dp) -> Unit = { song, hidden, iconSize ->
-        val isFavorite by remember(song.url) { derivedStateOf { song.url in favoritesState.value.urls } }
-        FavoriteButton(favorite = isFavorite, hidden = hidden, iconSize = iconSize, onClick = { favoritesViewModel.onFavoriteClick(song) })
-    }
-    val favorite: @Composable (Song, Boolean) -> Unit = { song, hidden -> heart(song, hidden, FavoriteIconSize) }
-    val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
-        playSong(song, source, list)
         scope.launch {
             withTimeoutOrNull(KEYBOARD_HIDE_TIMEOUT_MS) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
             // Y con la canción ya puesta: el detalle (siempre compuesto) la pinta oculto y luego solo se desliza.
@@ -238,6 +226,42 @@ fun LiroNavHost(
             showPlayer = true
         }
     }
+    // La cola es el mix de la canción tocada; desde la Biblioteca, su carpeta en orden.
+    // [list]: la sección de Buscar de donde se tocó (recientes, top), o la de Inicio desde la canción tocada (suena en
+    // su orden); null si es un resultado, la Biblioteca o el Mix de Favoritos.
+    val openSong: (Song, Tab, List<Song>?) -> Unit = { song, source, list ->
+        openPlayer(song) {
+            // Tocar un resultado (no una sección) guarda la búsqueda entre las recientes.
+            if (source == Tab.SEARCH && list == null) searchViewModel.onSaveSearch()
+            when (source) {
+                Tab.LIBRARY -> playerViewModel.loadList(
+                    song,
+                    library.songsIn(library.currentFolderId),
+                    QueueSource(QueueSource.Kind.LIBRARY, library.currentFolderId),
+                    library.currentFolder?.name,
+                )
+                Tab.HOME -> playerViewModel.load(song, list.orEmpty(), keepOrder = true)
+                Tab.SEARCH, Tab.FAVORITES -> playerViewModel.load(song)
+            }
+        }
+    }
+    // Favoritos suena como la Biblioteca: todas las favoritas, o la lista abierta, en su orden (o barajadas).
+    val favoritesTitle = stringResource(R.string.favorites_title)
+    val openFavorites: (List<Song>, Int, shuffled: Boolean) -> Unit = { list, index, shuffled ->
+        val playlist = favorites.currentPlaylist
+        val source = when {
+            shuffled -> QueueSource(QueueSource.Kind.SHUFFLE)
+            playlist != null -> QueueSource(QueueSource.Kind.PLAYLIST, playlist.id)
+            else -> QueueSource(QueueSource.Kind.FAVORITES)
+        }
+        openPlayer(list[index]) { playerViewModel.loadList(list[index], list, source, playlist?.name ?: favoritesTitle) }
+    }
+    // El corazón de la fila. Lee su estado por fila: marcar una canción recompone solo su botón, no las listas.
+    val heart: @Composable (Song, Boolean, Dp) -> Unit = { song, hidden, iconSize ->
+        val isFavorite by remember(song.url) { derivedStateOf { song.url in favoritesState.value.urls } }
+        FavoriteButton(favorite = isFavorite, hidden = hidden, iconSize = iconSize, onClick = { favoritesViewModel.onFavoriteClick(song) })
+    }
+    val favorite: @Composable (Song, Boolean) -> Unit = { song, hidden -> heart(song, hidden, FavoriteIconSize) }
 
     // Al salir de una pestaña se suelta su selección; de Buscar, también el foco de la barra (lo buscado se conserva).
     LaunchedEffect(selectedTab) {
@@ -322,13 +346,20 @@ fun LiroNavHost(
     val rotates = LocalConfiguration.current.smallestScreenWidthDp < TABLET_WIDTH_DP && activity?.isInMultiWindowMode != true
     val screen = LocalWindowInfo.current.containerSize
     val landscape = if (rotates) screen.width > screen.height else fullscreen
+    if (fullscreen && rotates) ExitOnUpright {
+        fullscreen = false
+        mixSheet.animateTo(0)
+    }
     mixSheet.singleStep = landscape
     if (!landscape) mixSheet.stepPx = sheetHeight / 2f // en horizontal lo dice PlayerScreen: la hoja recorre menos
     // Después del de showPlayer, para ganarle: Back baja un ancla (lista → portada → reproductor) antes de minimizar.
     BackHandler(enabled = showPlayer && mixSheet.target > 0) { mixSheet.back() }
+    val lyricsShown by remember { derivedStateOf { playerState.value.lyricsShown } }
+    // Back cierra la letra antes de volver a vertical o minimizar, y después de bajar la hoja del mix.
+    BackHandler(enabled = showPlayer && lyricsShown && mixSheet.target == 0) { playerViewModel.onToggleLyrics() }
     val detailDrag = rememberDraggableState { delta ->
         // Un gesto que empezó en la hoja sigue siendo de la hoja hasta soltarlo (no minimiza a medio camino).
-        if (mixSheet.dragging || mixSheet.value > 0f || (delta < 0f && playerShown.value >= 1f)) {
+        if (mixSheet.dragging || mixSheet.value > 0f || (delta < 0f && playerShown.value >= 1f && (!lyricsShown || landscape))) {
             mixSheet.drag(delta)
         } else if (!fullscreen && !landscape) { // en pantalla completa solo cierra el botón: bajar es pedir las notificaciones
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -516,6 +547,7 @@ fun LiroNavHost(
                         onMoveSelected = libraryViewModel::onMoveSelected,
                         onDragUp = libraryViewModel::onDragUp,
                         onRefresh = libraryViewModel::onRefresh,
+                        onReorder = libraryViewModel::onReorder,
                         drag = libraryDrag,
                         favorite = favorite,
                     )
@@ -524,9 +556,10 @@ fun LiroNavHost(
                         downloads = library.downloads,
                         downloaded = library.songs,
                         downloadArmed = library.downloadSelectedArmed,
-                        onPlay = { list, index -> openSong(list[index], Tab.FAVORITES, list.drop(index)) },
+                        onPlay = { list, index -> openFavorites(list, index, false) },
+                        onShuffle = { list -> openFavorites(list.shuffled(), 0, true) },
                         // El mix de YouTube de una de ellas; Taste intercala y adelanta las demás favoritas.
-                        onMix = { list -> list.randomOrNull()?.let { openSong(it, Tab.FAVORITES, listOf(it)) } },
+                        onMix = { list -> list.randomOrNull()?.let { openSong(it, Tab.FAVORITES, null) } },
                         onDownloadMissing = { libraryViewModel.onDownloadSelectedClick(it) },
                         onToggleSelected = favoritesViewModel::onToggleSelected,
                         onTogglePlaylistSelected = favoritesViewModel::onTogglePlaylistSelected,
@@ -534,7 +567,6 @@ fun LiroNavHost(
                         onStartDrag = favoritesViewModel::onStartDrag,
                         onAddSelected = favoritesViewModel::onAddSelected,
                         onReorder = favoritesViewModel::onReorder,
-                        onMoveBy = favoritesViewModel::onMoveBy,
                         onClearSelection = favoritesViewModel::onClearSelection,
                         onRefresh = favoritesViewModel::onRefresh,
                         onToggleHero = favoritesViewModel::onToggleHero,
@@ -761,7 +793,6 @@ fun LiroNavHost(
                 mixSheet = mixSheet,
                 darkTheme = darkTheme,
                 onBack = { showPlayer = false },
-                onToggleTheme = onToggleTheme,
                 fullscreen = fullscreen,
                 landscape = landscape,
                 onToggleFullscreen = {
@@ -769,7 +800,7 @@ fun LiroNavHost(
                     mixSheet.animateTo(0)
                 },
                 favorite = favorite,
-                songActions = { song ->
+                songActions = { song, iconSize ->
                     val download by remember(song.url) { derivedStateOf { libraryState.value.downloads[song.url] } }
                     val armed by remember(song.url) { derivedStateOf { libraryState.value.armedUrl == song.url } }
                     DownloadControls(
@@ -777,8 +808,9 @@ fun LiroNavHost(
                         armed = armed,
                         onDownloadClick = { libraryViewModel.onDownloadClick(song) },
                         onCancelClick = { libraryViewModel.onCancelDownload(song) },
+                        iconSize = iconSize,
                     )
-                    heart(song, false, PLAYER_FAVORITE_ICON)
+                    heart(song, false, iconSize)
                 },
                 modifier = Modifier.draggable(
                     state = detailDrag,
@@ -799,13 +831,49 @@ fun LiroNavHost(
     }
 }
 
+/**
+ * Poner el teléfono en vertical sale de la pantalla completa. Lo dice el sensor: con la orientación pedida en horizontal, Android
+ * nunca gira a vertical. Con el giro automático bloqueado no hace nada.
+ */
+@Composable
+private fun ExitOnUpright(onExit: () -> Unit) {
+    val context = LocalContext.current
+    var tilt by remember { mutableStateOf(Tilt.WAITING) }
+    LifecycleResumeEffect(context) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                tilt = nextTilt(tilt, orientation)
+            }
+        }
+        listener.enable()
+        onPauseOrDispose { listener.disable() }
+    }
+    LaunchedEffect(tilt) {
+        if (tilt != Tilt.UPRIGHT) return@LaunchedEffect
+        delay(UPRIGHT_MS) // de un lado horizontal al otro también se pasa por la vertical
+        if (Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1) onExit()
+    }
+}
+
+/** [WAITING]: aún no se ha tumbado; quien pulsa el botón tiene el teléfono en vertical y eso no debe sacarlo. */
+internal enum class Tilt { WAITING, SIDEWAYS, UPRIGHT }
+
+/** [degrees]: los de [OrientationEventListener] (0 = en vertical; negativo = plano, no se sabe). */
+internal fun nextTilt(current: Tilt, degrees: Int): Tilt = when {
+    degrees < 0 -> current
+    degrees in 60..120 || degrees in 240..300 -> Tilt.SIDEWAYS
+    current == Tilt.WAITING -> Tilt.WAITING
+    degrees <= 30 || degrees >= 330 -> Tilt.UPRIGHT
+    else -> Tilt.SIDEWAYS
+}
+
+private const val UPRIGHT_MS = 400L
 private const val TABLET_WIDTH_DP = 600
 private const val KEYBOARD_HIDE_TIMEOUT_MS = 500L
 private const val SONG_LOAD_TIMEOUT_MS = 500L
 private val SHEET_DISMISS_VELOCITY = 1000.dp
 private const val SCRIM_ALPHA = 0.32f
 private const val OPEN_FRACTION = 0.25f // deslizando el mini-player hacia arriba, pasado esto el detalle se abre
-private val PLAYER_FAVORITE_ICON = 24.dp // como el de descargar, a su lado
 
 /** Opacidad del detalle (y la inversa, la del mini-player): se cruzan en el primer 30 % del recorrido. */
 private fun crossfade(p: Float) = (p / 0.3f).coerceIn(0f, 1f)

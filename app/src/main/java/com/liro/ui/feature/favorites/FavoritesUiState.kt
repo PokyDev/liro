@@ -11,7 +11,7 @@ import com.liro.ui.components.MoveTarget
 data class FavoritesUiState(
     val urls: Set<String> = emptySet(),
     val removing: Song? = null,
-    /** Las favoritas, la más reciente primero. null mientras Room responde. */
+    /** Las favoritas, en el orden del usuario. null mientras Room responde. */
     val songs: List<Song>? = null,
     /** Las listas, la más reciente primero. */
     val playlists: List<Playlist> = emptyList(),

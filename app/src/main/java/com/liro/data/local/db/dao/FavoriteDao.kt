@@ -14,9 +14,23 @@ interface FavoriteDao {
     @Query("SELECT url FROM favorites")
     fun urls(): Flow<List<String>>
 
+    /** En el orden del usuario. */
+    @Query("SELECT * FROM favorites ORDER BY position, url")
+    fun songs(): Flow<List<FavoriteEntity>>
+
     /** La más reciente primero. */
     @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
-    fun songs(): Flow<List<FavoriteEntity>>
+    fun recent(): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT url, position FROM favorites")
+    suspend fun positions(): List<SongPosition>
+
+    @Query("UPDATE favorites SET position = :position WHERE url = :url")
+    suspend fun setPosition(url: String, position: Long)
+
+    /** Deja las favoritas en el orden de [urls]. */
+    @Transaction
+    suspend fun reorder(urls: List<String>) = reorderedPositions(positions(), urls).forEach { setPosition(it.url, it.position) }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(favorite: FavoriteEntity)

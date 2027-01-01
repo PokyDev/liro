@@ -10,6 +10,7 @@ import com.liro.model.Playlist
 import com.liro.model.Song
 import com.liro.ui.components.DOWNLOAD_CONFIRM_MS
 import com.liro.ui.feature.library.LibraryViewModel
+import com.liro.ui.feature.library.reordered
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,7 +25,7 @@ import javax.inject.Inject
  * El corazón de las filas y la pestaña Favoritos (ámbito de la Activity). Marcar es un toque; desmarcar desde un corazón
  * pide confirmarlo en una hoja que se cancela sola pasado [DOWNLOAD_CONFIRM_MS].
  * En la pestaña: las favoritas y sus listas. Lo marcado se añade a una lista (desde el ⋮ o arrastrándolo) o se quita;
- * dentro de una lista, arrastrar reordena. Lo que borra pide dos toques, como en la Biblioteca.
+ * arrastrar una sola la cambia de puesto, en las favoritas o dentro de una lista. Lo que borra pide dos toques, como en la Biblioteca.
  */
 @HiltViewModel
 class FavoritesViewModel @Inject constructor(
@@ -213,25 +214,20 @@ class FavoritesViewModel @Inject constructor(
         }
     }
 
-    /** Arrastrar dentro de una lista: queda en el orden de [urls]. */
+    /** Las canciones a la vista (todas las favoritas o la lista abierta) quedan en el orden de [urls], también en la cola si suenan. */
     fun onReorder(urls: List<String>) {
-        val playlist = _uiState.value.currentPlaylist ?: return
+        val playlist = _uiState.value.currentPlaylist
         // Al momento, para que la fila no vuelva a su sitio mientras Room responde.
+        if (playlist == null) {
+            _uiState.update { it.copy(songs = it.songs?.reordered(urls)) }
+            viewModelScope.launch { repository.reorder(urls) }
+            return
+        }
         _uiState.update { state ->
             val byUrl = state.playlistSongs[playlist.id].orEmpty().associateBy { it.url }
             state.copy(playlistSongs = state.playlistSongs + (playlist.id to urls.mapNotNull { byUrl[it] }))
         }
         viewModelScope.launch { playlistRepository.reorder(playlist.id, urls) }
-    }
-
-    /** "Subir" / "Bajar" de TalkBack: un puesto hacia [delta]. */
-    fun onMoveBy(song: Song, delta: Int) {
-        val urls = _uiState.value.visibleSongs.orEmpty().map { it.url }.toMutableList()
-        val from = urls.indexOf(song.url)
-        val to = from + delta
-        if (from < 0 || to !in urls.indices) return
-        urls.add(to, urls.removeAt(from))
-        onReorder(urls)
     }
 
     /** Lo escrito se limpia al momento (las mismas reglas que una carpeta). Cambiarlo desarma "Crear". */

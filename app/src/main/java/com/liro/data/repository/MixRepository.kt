@@ -11,7 +11,7 @@ import javax.inject.Singleton
 
 /**
  * El mix de una canción: lo que suena después de ella. Parte del mix de YouTube Music y lo acerca a los gustos del
- * usuario con su historial, sin servidor. Desde la Biblioteca, primero van las canciones de la carpeta.
+ * usuario con su historial, sin servidor. Lo que suena desde la Biblioteca o Favoritos va en su orden y solo lo usa al terminar ([resume]).
  */
 @Singleton
 class MixRepository @Inject constructor(
@@ -22,12 +22,14 @@ class MixRepository @Inject constructor(
 ) {
 
     /**
-     * [seed] primero, luego [local] (la carpeta o la sección de Inicio de donde se tocó; vacío desde Buscar) y luego el mix
-     * de YouTube. Con [keepOrder], [local] va en su orden (una sección de Inicio); si no, de lo que más gusta a lo que menos.
+     * [seed] primero, luego [local] (la sección de Inicio de donde se tocó; vacío desde Buscar) y luego el mix
+     * de YouTube. Con [keepOrder], [local] va en su orden; si no, de lo que más gusta a lo que menos.
      * Sin red, el mix sigue con el resto de lo descargado. [SongPage.next] trae más canciones, nunca repetidas.
      */
-    suspend fun mix(seed: Song, local: List<Song>, keepOrder: Boolean = false): SongPage {
-        val taste = Taste(listening.frequent(FREQUENT_SONGS).first(), favorites.songs.first())
+    suspend fun mix(seed: Song, local: List<Song>, keepOrder: Boolean = false): SongPage = build(seed, local, keepOrder, emptySet())
+
+    private suspend fun build(seed: Song, local: List<Song>, keepOrder: Boolean, queued: Set<String>): SongPage {
+        val taste = Taste(listening.frequent(FREQUENT_SONGS).first(), favorites.recent.first())
         val library = downloads.songs.first()
         val remote = try {
             youtube.getMix(seed.url)
@@ -37,17 +39,18 @@ class MixRepository @Inject constructor(
             null
         }
         val songs = buildMix(seed, local, remote?.songs ?: library, taste, injectFavorites = remote != null, keepOrder)
+            .filter { it.key !in queued }
             .map { library.versionOf(it) }
-        val seen = songs.mapTo(mutableSetOf()) { it.key }
+        val seen = songs.mapTo(queued.toMutableSet()) { it.key }
         return SongPage(songs, remote?.next?.let { more(it, seen, taste, library) })
     }
 
-    /** El mix de [seed] otra vez (la app se cerró y se perdió [SongPage.next]), sin lo que ya está en [queue]. */
-    suspend fun resume(seed: Song, queue: List<Song>): SongPage {
-        val queued = queue.mapTo(mutableSetOf()) { it.key }
-        val page = mix(seed, emptyList())
-        return SongPage(page.songs.filter { it.key !in queued }, page.next)
-    }
+    /**
+     * El mix de [seed] sin nada de lo que ya está en [queue]: lo que sigue a la última descargada, o el mismo mix otra vez (la
+     * app se cerró y se perdió [SongPage.next]).
+     */
+    suspend fun resume(seed: Song, queue: List<Song>): SongPage =
+        build(seed, emptyList(), keepOrder = false, queued = queue.mapTo(mutableSetOf()) { it.key })
 
     // Las páginas del mix repiten parte de las anteriores: se piden más hasta encontrar canciones nuevas.
     private fun more(

@@ -171,7 +171,10 @@ class ClipRepository @Inject constructor(
         0f
     }
 
-    private suspend fun resolve(songUrl: String): String = songs.getDetails(songUrl).videoUrl ?: throw NoClipException()
+    private suspend fun resolve(songUrl: String): String {
+        if (songs.blocked) throw SongUnavailableException(PlaybackIssue.BLOCKED)
+        return songs.getDetails(songUrl).videoUrl ?: throw NoClipException()
+    }
 
     // ".hd": los .mp4 que queden de antes son a 720p y se van solos con el límite de la carpeta.
     private fun fileOf(songUrl: String) = File(dir, "${videoId(songUrl) ?: songUrl.hashCode().toUInt().toString(16)}.hd")

@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.player.SpectrumAnalyzer
@@ -203,7 +208,7 @@ fun SkipButton(
  * y muestra un punto debajo, para que el estado no dependa solo del color.
  */
 @Composable
-fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, enabled: Boolean = true) {
+fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, enabled: Boolean = true, iconSize: Dp = 24.dp) {
     val description = stringResource(label)
     val color by animateColorAsState(
         if (checked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -221,8 +226,8 @@ fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, en
             .semantics { contentDescription = description },
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-            Canvas(Modifier.size(4.dp).offset(y = 17.dp)) {
+            Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(iconSize))
+            Canvas(Modifier.size(4.dp).offset(y = iconSize / 2 + 5.dp)) {
                 drawCircle(color, alpha = dot, radius = size.minDimension / 2 * dot)
             }
         }
@@ -232,7 +237,9 @@ fun ModeToggle(icon: Int, label: Int, checked: Boolean, onToggle: () -> Unit, en
 /**
  * Barra de progreso con los tiempos. Mientras se arrastra, el tiempo sigue al dedo; la canción salta al soltar.
  * [compact] (mini-player) pone los tiempos a los lados de la barra en vez de debajo, para no sumar alto.
+ * [thin] (pantalla completa): pista y tirador finos en [ThinProgressHeight]; lo que se toca sigue siendo más alto y se sale de ahí.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Progress(
     /** Se lee aquí dentro: cada posición nueva recompone solo la barra. */
@@ -241,6 +248,7 @@ fun Progress(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    thin: Boolean = false,
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val known = durationMs > 0
@@ -250,6 +258,12 @@ fun Progress(
     val time = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
     val elapsed = formatDuration(if (known) (fraction * durationMs).toLong() else positionMs)
     val total = if (known) formatDuration(durationMs) else ""
+    val colors = SliderDefaults.colors(
+        thumbColor = MaterialTheme.colorScheme.primary,
+        activeTrackColor = MaterialTheme.colorScheme.primaryContainer, // Mint como relleno en los dos temas
+        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+    )
+    val interactions = remember { MutableInteractionSource() }
     val slider = @Composable { sliderModifier: Modifier ->
         Slider(
             value = fraction,
@@ -259,16 +273,18 @@ fun Progress(
                 dragging = null
             },
             enabled = known,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primaryContainer, // Mint como relleno en los dos temas
-                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
+            colors = colors,
+            interactionSource = interactions,
+            thumb = { SliderDefaults.Thumb(interactions, colors = colors, enabled = known, thumbSize = DpSize(4.dp, if (thin) 18.dp else 44.dp)) },
+            track = { SliderDefaults.Track(it, if (thin) Modifier.height(6.dp) else Modifier, enabled = known, colors = colors, thumbTrackGapSize = if (thin) 4.dp else 6.dp) },
             modifier = sliderModifier.semantics { contentDescription = description },
         )
     }
     if (compact) {
-        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier.fillMaxWidth().then(if (thin) Modifier.height(ThinProgressHeight).wrapContentHeight(unbounded = true).heightIn(min = 48.dp) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(elapsed, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
             slider(Modifier.weight(1f).padding(horizontal = 10.dp))
             Text(total, style = time, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -284,5 +300,7 @@ fun Progress(
         }
     }
 }
+
+private val ThinProgressHeight = 22.dp
 
 const val DISABLED_ALPHA = 0.38f

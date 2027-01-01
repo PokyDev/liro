@@ -3,6 +3,8 @@ package com.liro.data.remote.youtube
 import android.media.MediaCodecList
 import android.os.Build
 import com.liro.model.CommunityPlaylist
+import com.liro.model.LyricLine
+import com.liro.model.Lyrics
 import com.liro.model.PlaybackIssue
 import com.liro.model.SearchFilter
 import com.liro.model.Song
@@ -15,6 +17,7 @@ import com.liro.model.SongUnavailableException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
@@ -33,8 +36,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.Locale
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -65,6 +70,19 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
     }
 
     private val service = ServiceList.YouTube
+    private val block = YoutubeBlock()
+
+    /** YouTube tomó la conexión por un bot hace poco. Lo que no pide el usuario ([requireNotBlocked]) espera, para no alargarlo. */
+    val blocked: Boolean get() = block.active
+
+    private fun requireNotBlocked() {
+        if (blocked) throw SongUnavailableException(PlaybackIssue.BLOCKED)
+    }
+
+    private fun Response.requireSuccess(name: String) {
+        if (code == 429) block.mark()
+        if (!isSuccessful) throw IOException("$name $code")
+    }
 
     /** Busca en YouTube Music canciones o videos musicales. Cada página trae ~20; [SongPage.next] pide la siguiente. */
     suspend fun search(query: String, filter: SearchFilter): SongPage = withContext(Dispatchers.IO) {
@@ -94,19 +112,36 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
         },
     )
 
+    private fun streamInfo(songUrl: String): StreamInfo = try {
+        StreamInfo.getInfo(service, songUrl).also { block.clear() }
+    } catch (e: Exception) {
+        val issue = issueOf(e) ?: throw e
+        if (issue == PlaybackIssue.BLOCKED) block.mark()
+        throw SongUnavailableException(issue, e)
+    }
+
+    /** Solo descarga directa (sin DASH/HLS): es lo que sirve tanto para streaming como para guardar el archivo. */
+    private fun StreamInfo.directAudio() = audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+
+    /**
+     * El audio que menos pesa, para analizarlo y no para oírlo. M4A antes que Opus: Android lo decodifica tres veces más rápido.
+     * Caduca como el de [getDetails].
+     */
+    suspend fun getLightAudioUrl(songUrl: String): String = withContext(Dispatchers.IO) {
+        requireNotBlocked()
+        streamInfo(songUrl).directAudio()
+            .minWithOrNull(compareBy({ it.format != MediaFormat.M4A }, { it.averageBitrate }))
+            ?.content
+            ?: throw SongUnavailableException(PlaybackIssue.UNAVAILABLE)
+    }
+
     /**
      * Audio reproducible, likes y vistas de [songUrl] en una sola petición.
      * La URL de audio caduca en horas: resolver justo antes de usarla y no guardarla.
      */
     suspend fun getDetails(songUrl: String): SongDetails = withContext(Dispatchers.IO) {
-        val info = try {
-            StreamInfo.getInfo(service, songUrl)
-        } catch (e: Exception) {
-            throw SongUnavailableException(issueOf(e) ?: throw e, e)
-        }
-        val audioUrl = info.audioStreams
-            // Solo descarga directa (sin DASH/HLS): es lo que sirve tanto para streaming como para guardar el archivo.
-            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+        val info = streamInfo(songUrl)
+        val audioUrl = info.directAudio()
             .maxByOrNull { it.averageBitrate }
             ?.content
             ?: throw SongUnavailableException(PlaybackIssue.UNAVAILABLE)
@@ -199,6 +234,7 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
      * iguales: se pregunta a la cola de YouTube Music, que lo dice de varias a la vez. Las que no conoce no salen.
      */
     suspend fun getVideoKinds(ids: List<String>): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        requireNotBlocked()
         val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"$MUSIC_CLIENT_VERSION"}},""" +
             """"videoIds":[${ids.joinToString(",") { "\"$it\"" }}]}"""
         val request = Request.Builder()
@@ -207,7 +243,7 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("get_queue ${response.code}")
+            response.requireSuccess("get_queue")
             parseVideoKinds(response.body.string(), ids)
         }
     }
@@ -217,6 +253,7 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
      * de la página del vídeo (~400 KB) a esos dos textos (~300 bytes); en inglés, para leerlos siempre igual.
      */
     suspend fun getStats(id: String): SongStats? = withContext(Dispatchers.IO) {
+        requireNotBlocked()
         val body = """{"context":{"client":{"clientName":"WEB","clientVersion":"$WEB_CLIENT_VERSION","hl":"en"}},"videoId":"$id"}"""
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
@@ -224,8 +261,32 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("next ${response.code}")
+            response.requireSuccess("next")
             parseStats(response.body.string())
+        }
+    }
+
+    /**
+     * La letra que YouTube Music tiene para [id]; null si no la tiene. Con tiempos en casi todas las canciones y en pocos videoclips.
+     * Los tiempos solo se los da a su app de Android. Las máscaras dejan ~9 KB de los ~640 de la respuesta.
+     */
+    suspend fun getLyrics(id: String): Lyrics? = withContext(Dispatchers.IO) {
+        requireNotBlocked()
+        val page = music("next", "WEB_REMIX", MUSIC_CLIENT_VERSION, """"videoId":"$id"""", LYRICS_TAB_FIELDS)
+        val tab = LYRICS_ID.find(page)?.value ?: return@withContext null
+        parseLyrics(music("browse", "ANDROID_MUSIC", MUSIC_ANDROID_VERSION, """"browseId":"$tab"""", LYRICS_FIELDS))
+    }
+
+    private fun music(endpoint: String, client: String, version: String, params: String, fields: String): String {
+        val body = """{"context":{"client":{"clientName":"$client","clientVersion":"$version"}},$params}"""
+        val request = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+            .header("X-Goog-FieldMask", fields)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        return this.client.newCall(request).execute().use { response ->
+            response.requireSuccess(endpoint)
+            response.body.string()
         }
     }
 
@@ -263,6 +324,12 @@ class YoutubeDataSource(private val client: OkHttpClient, private val country: S
 
     private companion object {
         const val MUSIC_CLIENT_VERSION = "1.20260901.01.00"
+        const val MUSIC_ANDROID_VERSION = "7.21.50"
+        val LYRICS_ID = Regex("MPLY[\\w-]+")
+        const val LYRICS_TAB_FIELDS = "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer" +
+            ".watchNextTabbedResultsRenderer.tabs.tabRenderer.endpoint.browseEndpoint.browseId"
+        const val LYRICS_FIELDS =
+            "contents.elementRenderer.newElement.type.componentType.model.timedLyricsModel.lyricsData.timedLyricsData"
         const val WEB_CLIENT_VERSION = "2.20260901.01.00"
         const val STATS_FIELDS = "contents.twoColumnWatchNextResults.results.results.contents.videoPrimaryInfoRenderer(" +
             "viewCount.videoViewCountRenderer.viewCount," +
@@ -309,6 +376,20 @@ private val VIDEO_KIND = Regex(
 internal fun parseStats(json: String): SongStats? {
     fun number(regex: Regex) = regex.find(json)?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull() ?: -1
     return SongStats(views = number(VIEWS), likes = number(LIKES)).takeIf { it.views >= 0 || it.likes >= 0 }
+}
+
+/** De la respuesta de `browse`: frases con su tiempo o, en muchos videoclips, sin él. */
+private fun parseLyrics(json: String): Lyrics? {
+    val path = listOf("contents", "elementRenderer", "newElement", "type", "componentType", "model", "timedLyricsModel", "lyricsData")
+    val data = path.fold(JSONObject(json) as JSONObject?) { node, key -> node?.optJSONObject(key) }?.optJSONArray("timedLyricsData")
+        ?: return null
+    val rows = (0 until data.length()).map { data.getJSONObject(it) }
+    val synced = rows.any { it.has("cueRange") }
+    val lines = rows
+        .filter { !synced || it.has("cueRange") }
+        .map { LyricLine(it.optJSONObject("cueRange")?.optString("startTimeMilliseconds")?.toLongOrNull() ?: 0, it.optString("lyricLine").trim()) }
+        .filter { it.text.isNotEmpty() }
+    return Lyrics(lines, synced).takeIf { lines.isNotEmpty() }
 }
 
 private val VIEWS = Regex(""""([\d,]+) views?"""")

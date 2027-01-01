@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.liro.R
 import com.liro.ui.theme.LiroTheme
@@ -271,13 +272,14 @@ fun rememberAnimationsOff(): Boolean {
 fun HeaderBar(
     modifier: Modifier = Modifier,
     insets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+    height: Dp = 64.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(insets)
-            .height(64.dp)
+            .height(height)
             .then(modifier),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

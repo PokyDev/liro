@@ -2,6 +2,7 @@ package com.liro.ui.feature.library
 
 import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.dao.SongDao
+import com.liro.data.local.db.dao.SongPosition
 import com.liro.data.local.db.entity.FolderEntity
 import com.liro.data.local.db.entity.SongEntity
 import com.liro.data.repository.DownloadRepository
@@ -46,6 +47,8 @@ class LibraryViewModelTest {
         override suspend fun get(url: String): SongEntity? = error("no se usa")
         override suspend fun insert(song: SongEntity) = error("no se usa")
         override suspend fun delete(url: String) = error("no se usa")
+        override suspend fun positions(): List<SongPosition> = error("no se usa")
+        override suspend fun setPosition(url: String, position: Long) = error("no se usa")
     }
 
     /** Repositorio falso: anota cada descarga pedida y expone los estados que diga [states]. */
@@ -67,6 +70,10 @@ class LibraryViewModelTest {
         }
         override suspend fun delete(songUrl: String) {
             deleted += songUrl
+        }
+        val reordered = mutableListOf<List<String>>()
+        override suspend fun reorder(urls: List<String>) {
+            reordered += urls
         }
         override fun cancel(songUrl: String) {
             cancelled += songUrl
@@ -498,6 +505,23 @@ class LibraryViewModelTest {
         assertEquals(emptyList<Song>(), vm.uiState.value.visibleSongs)
         assertEquals(listOf(a, b), vm.uiState.value.songsIn(2))
         assertEquals(LibraryNotice.Moved(2, folders = false, folderName = "Gym"), vm.uiState.value.notice)
+    }
+
+    @Test
+    fun `reordenar una carpeta no mueve las de otras, suelta la marca y se guarda`() = runTest(dispatcher) {
+        val vm = newVm()
+        val c = Song("c", "C", "Artista", 200)
+        repository.songsFlow.value = listOf(a, b, c)
+        repository.locationsFlow.value = mapOf("b" to SongLocation(1, 0))
+        folders.foldersFlow.value = listOf(f1)
+        runCurrent()
+        vm.onStartDrag(c)
+        vm.onReorder(listOf("c", "a"))
+        assertEquals(listOf(c, b, a), vm.uiState.value.songs)
+        assertEquals(listOf(c, a), vm.uiState.value.visibleSongs)
+        assertFalse(vm.uiState.value.isSelecting)
+        runCurrent()
+        assertEquals(listOf(listOf("c", "a")), repository.reordered)
     }
 
     @Test

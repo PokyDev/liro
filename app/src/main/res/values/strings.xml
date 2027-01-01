@@ -8,6 +8,15 @@
     <string name="player_hide">Ocultar reproductor</string>
     <string name="player_immersive">Modo inmersivo</string>
     <string name="player_fullscreen">Pantalla completa</string>
+    <string name="player_lyrics">Letra de la canción</string>
+    <string name="lyrics_syncing">Sincronizando la letra…</string>
+    <string name="lyrics_unsynced">Letra sin sincronizar</string>
+    <string name="lyrics_seek">Ir a esta parte</string>
+    <string name="lyrics_instrumental">Sin voz</string>
+    <string name="lyrics_missing">No encontramos la letra</string>
+    <string name="lyrics_missing_detail">Prueba con otra versión de la canción.</string>
+    <string name="lyrics_error">No pudimos buscar la letra</string>
+    <string name="lyrics_error_detail">Revisa tu conexión y vuelve a intentarlo.</string>
 
     <!-- Pestañas: la barra solo muestra iconos, estos textos son para TalkBack -->
     <string name="tab_home">Inicio</string>
@@ -113,8 +122,9 @@
     <string name="player_mode_repeat">Modo: repetir canción. Toca para cambiar</string>
     <string name="player_mode_auto_next">Modo: pasar a la siguiente. Toca para cambiar</string>
     <string name="player_mix_title">Mix de %1$s</string>
+    <string name="player_library_title">Canciones descargadas</string>
     <string name="player_mix_next">A continuación</string>
-    <string name="player_mix_open">Ver el mix</string>
+    <string name="player_mix_open">Ver la lista</string>
     <string name="player_mix_now_playing">Sonando</string>
     <string name="player_mix_error">No pudimos armar el mix. Revisa tu conexión.</string>
 

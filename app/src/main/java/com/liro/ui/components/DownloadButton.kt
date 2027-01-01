@@ -64,7 +64,7 @@ private enum class Look { IDLE, ARMED, QUEUED, DOWNLOADING, DONE, FAILED }
  * [state] null = no descargada.
  */
 @Composable
-fun DownloadButton(state: DownloadState?, armed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun DownloadButton(state: DownloadState?, armed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, iconSize: Dp = 24.dp) {
     val look = when {
         state == DownloadState.Done -> Look.DONE
         armed -> Look.ARMED
@@ -115,8 +115,8 @@ fun DownloadButton(state: DownloadState?, armed: Boolean, onClick: () -> Unit, m
         ) { shown ->
             Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                 when (shown) {
-                    Look.IDLE -> Icon(painterResource(R.drawable.ic_download), null, tint = accent)
-                    Look.FAILED -> Icon(painterResource(R.drawable.ic_download), null, tint = MaterialTheme.colorScheme.error)
+                    Look.IDLE -> Icon(painterResource(R.drawable.ic_download), null, Modifier.size(iconSize), tint = accent)
+                    Look.FAILED -> Icon(painterResource(R.drawable.ic_download), null, Modifier.size(iconSize), tint = MaterialTheme.colorScheme.error)
                     Look.ARMED -> {
                         CountdownRing(accent, track)
                         Icon(painterResource(R.drawable.ic_download_confirm), null, tint = accent, modifier = Modifier.size(24.dp))
@@ -134,7 +134,7 @@ fun DownloadButton(state: DownloadState?, armed: Boolean, onClick: () -> Unit, m
                         }
                         Icon(painterResource(R.drawable.ic_download), null, tint = accent, modifier = Modifier.size(16.dp))
                     }
-                    Look.DONE -> Icon(painterResource(R.drawable.ic_check), null, tint = accent)
+                    Look.DONE -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(iconSize), tint = accent)
                 }
             }
         }
@@ -152,6 +152,7 @@ fun DownloadControls(
     onDownloadClick: () -> Unit,
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         AnimatedVisibility(
@@ -168,7 +169,7 @@ fun DownloadControls(
                 )
             }
         }
-        DownloadButton(state, armed, onDownloadClick)
+        DownloadButton(state, armed, onDownloadClick, iconSize = iconSize)
     }
 }
 

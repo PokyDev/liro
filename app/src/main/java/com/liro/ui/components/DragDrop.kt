@@ -26,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,7 +47,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.dp
+import com.liro.R
 
 /** A esta distancia del borde de la lista, arrastrar la desplaza. */
 private val AutoScrollEdge = 64.dp
@@ -84,6 +89,94 @@ open class DragDropState {
 }
 
 /**
+ * Cambiar de puesto una fila arrastrándola (Biblioteca, listas de Favoritos y cola del reproductor): la que se lleva ocupa el
+ * puesto bajo el dedo y las demás se apartan. El orden es provisional hasta [finish]. Las filas se identifican por su clave.
+ */
+@Stable
+class ReorderState(private val onMove: () -> Unit = {}) {
+    /** La fila que se lleva; null si no se está reordenando. */
+    var key by mutableStateOf<String?>(null)
+        private set
+    private val order = mutableStateListOf<String>()
+    private var initial = emptyList<String>()
+    private val rows = HashMap<String, Rect>()
+
+    /** Dónde está cada fila, en coordenadas de la raíz. */
+    fun place(key: String, bounds: Rect) {
+        rows[key] = bounds
+    }
+
+    fun forget(key: String) {
+        rows.remove(key)
+    }
+
+    fun start(key: String, keys: List<String>) {
+        initial = keys
+        order.clear()
+        order.addAll(keys)
+        this.key = key
+    }
+
+    /** El dedo está en [position]. Por debajo de la última fila, es el último puesto. */
+    fun dragTo(position: Offset) {
+        val from = order.indexOf(key ?: return)
+        val over = order.indexOfFirst { rows[it]?.let { row -> position.y >= row.top && position.y < row.bottom } == true }
+        // Una fila fuera de la pantalla consta vacía: no dice nada.
+        val past = rows[order.lastOrNull()]?.let { !it.isEmpty && position.y >= it.bottom } == true
+        if (from < 0 || over < 0 && !past) return
+        // Solo al pasar la mitad de la otra fila: mientras se aparta sigue bajo el dedo, y si no los dos puestos bailarían.
+        val middle = rows[order.getOrNull(over)]?.center?.y ?: position.y
+        val to = when {
+            over < 0 -> order.lastIndex
+            over > from && position.y < middle -> over - 1
+            over < from && position.y > middle -> over + 1
+            else -> over
+        }
+        if (from == to) return
+        order.add(to, order.removeAt(from))
+        onMove()
+    }
+
+    fun cancel() {
+        key = null
+    }
+
+    /** Al soltar: el orden nuevo, o null si quedó como estaba. */
+    fun finish(): List<String>? {
+        if (key == null) return null
+        key = null
+        return order.toList().takeIf { it != initial }
+    }
+
+    /** [items] como se ven ahora. Lo que llegó a mitad del arrastre va al final. */
+    fun <T> sorted(items: List<T>, keyOf: (T) -> String): List<T> {
+        if (key == null) return items
+        val byKey = items.associateBy(keyOf)
+        return order.mapNotNull { byKey[it] } + items.filter { keyOf(it) !in order }
+    }
+}
+
+/** Vibra con cada cambio de puesto. */
+@Composable
+fun rememberReorderState(): ReorderState {
+    val haptic = LocalHapticFeedback.current
+    return remember(haptic) { ReorderState { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) } }
+}
+
+/** "Subir" y "Bajar" para TalkBack, que no arrastra: [onReorder] recibe [keys] con la de [index] un puesto más allá. */
+@Composable
+fun reorderActions(keys: List<String>, index: Int, onReorder: (List<String>) -> Unit): List<CustomAccessibilityAction> {
+    fun move(label: String, to: Int) = CustomAccessibilityAction(label) {
+        onReorder(keys.toMutableList().apply { add(to, removeAt(index)) })
+        true
+    }.takeIf { to in keys.indices }
+    return listOfNotNull(
+        move(stringResource(R.string.playlist_move_up), index - 1),
+        move(stringResource(R.string.playlist_move_down), index + 1),
+    )
+}
+
+/**
  * Contenedor de una pantalla donde se arrastra: mientras [DragDropState.active], el dedo es suyo antes que de la lista
  * (pase Initial, así no hay scroll ni toques debajo y no se pierde si el auto-scroll desecha la fila que lo empezó).
  * Cambiar de destino vibra; cerca del borde de la lista, se desplaza sola (más rápido cuanto más cerca). Encima de todo,
@@ -92,7 +185,7 @@ open class DragDropState {
 @Composable
 fun DragDropBox(
     state: DragDropState,
-    /** El destino en ese punto de la raíz, o null. Puede tener efectos (la Biblioteca mira ahí si está sobre la ←). */
+    /** El destino en ese punto de la raíz, o null. Puede tener efectos (sobre la ←, o cambiar de puesto una fila). */
     findTarget: (Offset) -> Long?,
     onDrop: (target: Long?) -> Unit,
     badge: @Composable () -> Unit,

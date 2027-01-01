@@ -29,16 +29,22 @@ import com.liro.ui.theme.LiroTheme
 
 /** Modo inmersivo del detalle. */
 @Composable
-fun ImmersiveButton(immersive: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) =
-    HeaderToggle(immersive, onToggle, R.string.player_immersive, R.drawable.ic_immersive_off, R.drawable.ic_immersive_on, modifier)
+fun ImmersiveButton(immersive: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, small: Boolean = false) =
+    HeaderToggle(immersive, onToggle, R.string.player_immersive, R.drawable.ic_immersive_off, R.drawable.ic_immersive_on, modifier, small)
 
 /** Pantalla completa (horizontal) del detalle: esquinas hacia fuera para entrar, hacia dentro para salir. */
 @Composable
-fun FullscreenButton(fullscreen: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) =
-    HeaderToggle(fullscreen, onToggle, R.string.player_fullscreen, R.drawable.ic_fullscreen, R.drawable.ic_fullscreen_exit, modifier)
+fun FullscreenButton(fullscreen: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, small: Boolean = false) =
+    HeaderToggle(fullscreen, onToggle, R.string.player_fullscreen, R.drawable.ic_fullscreen, R.drawable.ic_fullscreen_exit, modifier, small)
+
+/** La letra: en el sitio de los datos y los controles o, en pantalla completa, en la mitad izquierda. */
+@Composable
+fun LyricsButton(shown: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, small: Boolean = false) =
+    HeaderToggle(shown, onToggle, R.string.player_lyrics, R.drawable.ic_lyrics, R.drawable.ic_lyrics, modifier, small)
 
 /**
  * Un modo del detalle. Activado, un círculo en color inverso (no Mint: ese es el de [ClipToggle], a su lado).
+ * [small]: en pantalla completa; lo que se toca mide lo mismo.
  * Los dos iconos están siempre compuestos: el círculo y los iconos se funden con una sola animación.
  */
 @Composable
@@ -49,7 +55,9 @@ private fun HeaderToggle(
     @DrawableRes iconOff: Int,
     @DrawableRes iconOn: Int,
     modifier: Modifier,
+    small: Boolean = false,
 ) {
+    val iconSize = if (small) 20.dp else 22.dp
     val label = stringResource(labelRes)
     val colors = MaterialTheme.colorScheme
     val on by animateFloatAsState(if (checked) 1f else 0f, tween(200, easing = EaseInOut), label = "headerToggle")
@@ -60,7 +68,7 @@ private fun HeaderToggle(
     ) {
         Box(
             Modifier
-                .size(36.dp)
+                .size(if (small) 32.dp else 36.dp)
                 .semantics { contentDescription = label }
                 .drawBehind { drawCircle(colors.inverseSurface, alpha = on) },
             contentAlignment = Alignment.Center,
@@ -69,13 +77,13 @@ private fun HeaderToggle(
                 painterResource(iconOff),
                 contentDescription = null,
                 tint = colors.onSurface,
-                modifier = Modifier.size(22.dp).graphicsLayer { alpha = 1f - on },
+                modifier = Modifier.size(iconSize).graphicsLayer { alpha = 1f - on },
             )
             Icon(
                 painterResource(iconOn),
                 contentDescription = null,
                 tint = colors.inverseOnSurface,
-                modifier = Modifier.size(22.dp).graphicsLayer { alpha = on },
+                modifier = Modifier.size(iconSize).graphicsLayer { alpha = on },
             )
         }
     }
@@ -97,6 +105,8 @@ private fun ImmersiveButtonPreview(darkTheme: Boolean) = LiroTheme(darkTheme = d
             ImmersiveButton(immersive = false, onToggle = {})
             FullscreenButton(fullscreen = true, onToggle = {})
             FullscreenButton(fullscreen = false, onToggle = {})
+            LyricsButton(shown = true, onToggle = {})
+            LyricsButton(shown = false, onToggle = {})
         }
     }
 }

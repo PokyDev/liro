@@ -8,8 +8,10 @@ import com.liro.data.local.db.dao.FavoriteDao
 import com.liro.data.local.db.dao.FolderDao
 import com.liro.data.local.db.entity.FavoriteEntity
 import com.liro.data.local.db.entity.FolderEntity
+import com.liro.data.local.db.dao.LyricsDao
 import com.liro.data.local.db.dao.PlayDao
 import com.liro.data.local.db.dao.PlaylistDao
+import com.liro.data.local.db.entity.LyricsEntity
 import com.liro.data.local.db.entity.PlaylistEntity
 import com.liro.data.local.db.entity.PlaylistSongEntity
 import com.liro.data.local.db.dao.SongDao
@@ -21,8 +23,8 @@ import com.liro.data.local.db.entity.SongKindEntity
 import com.liro.data.local.db.entity.SongStatsEntity
 
 @Database(
-    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, SongKindEntity::class, SongStatsEntity::class],
-    version = 10,
+    entities = [SongEntity::class, PlayEntity::class, FolderEntity::class, FavoriteEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, SongKindEntity::class, SongStatsEntity::class, LyricsEntity::class],
+    version = 14,
     exportSchema = false,
 )
 abstract class LiroDatabase : RoomDatabase() {
@@ -33,8 +35,43 @@ abstract class LiroDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun songKindDao(): SongKindDao
     abstract fun songStatsDao(): SongStatsDao
+    abstract fun lyricsDao(): LyricsDao
 
     companion object {
+        /** v14: el orden de las favoritas. Las que ya había quedan como se veían (la más reciente arriba) y las nuevas, detrás. */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `favorites` ADD COLUMN `position` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `favorites` SET `position` = -`addedAt`")
+            }
+        }
+
+        /** v13: el orden de la Biblioteca. Lo ya descargado queda por fecha de descarga, lo primero arriba. */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `position` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `songs` SET `position` = `downloadedAt`")
+            }
+        }
+
+        /** v12: de qué canción sacar los tiempos. Las letras sin sincronizar se buscan de nuevo, para saberlo. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `lyrics` ADD COLUMN `reference` TEXT")
+                db.execSQL("DELETE FROM `lyrics` WHERE `synced` = 0")
+            }
+        }
+
+        /** v11: letras. */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `lyrics` (`url` TEXT NOT NULL, `lrc` TEXT NOT NULL, " +
+                        "`synced` INTEGER NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`url`))",
+                )
+            }
+        }
+
         /** v10: vistas y likes de cualquier canción. Los de las descargadas ya se tenían: valen hasta que se pidan otra vez. */
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {

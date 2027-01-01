@@ -74,6 +74,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -119,6 +120,8 @@ import com.liro.ui.components.RefreshIndicator
 import com.liro.ui.components.SelectedMark
 import com.liro.ui.components.SongItem
 import com.liro.ui.components.SelectableRow
+import com.liro.ui.components.rememberReorderState
+import com.liro.ui.components.reorderActions
 import com.liro.ui.theme.LiroTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -140,7 +143,8 @@ private const val BackDwellMs = 600
  * Canciones y carpetas no se marcan a la vez (se borran distinto): marcar una de un tipo desmarca las del otro, y la
  * marca de carpeta va en otro color (inverso) para que se note de qué se trata.
  * Si tras la pulsación larga el dedo se mueve, arrastra la fila junto a lo marcado: una ficha con el número sigue al dedo y soltarla sobre una carpeta
- * lo mueve ahí. Cerca de los bordes la lista se desplaza sola.
+ * lo mueve ahí. Una canción sola, además, cambia de puesto: las demás se apartan y al soltarla entre ellas el orden se
+ * guarda (es también el de la cola). Cerca de los bordes la lista se desplaza sola.
  * Solo las marcadas llevan la marca, sobre su portada: ninguna fila cambia de tamaño al entrar en el modo selección.
  * Lo que se hace con lo marcado está en el menú ⋮ del header.
  */
@@ -158,6 +162,7 @@ fun LibraryScreen(
     onMoveSelected: (Long) -> Unit,
     onDragUp: () -> Unit,
     onRefresh: () -> Unit,
+    onReorder: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
     /** Lo comparte con el header: la ← también es un sitio donde soltar. */
     drag: LibraryDragState = remember { LibraryDragState() },
@@ -175,6 +180,9 @@ fun LibraryScreen(
     val folderBounds = remember { mutableStateMapOf<Long, Rect>() }
     var dropZoneBounds by remember { mutableStateOf(Rect.Zero) }
 
+    // Arrastrando una sola canción, también se cambia su puesto en la carpeta donde se cogió.
+    val reorder = rememberReorderState()
+
     // Lo que hay bajo el dedo: la ← (subir), la franja de la carpeta abierta o una carpeta (las que se arrastran no cuentan).
     val findTarget: (Offset) -> Long? = { p ->
         val folderId = currentState.currentFolderId
@@ -183,6 +191,7 @@ fun LibraryScreen(
             drag.overBack || p !in drag.listBounds && p !in dropZoneBounds -> null
             p in dropZoneBounds -> folderId
             else -> folderBounds.entries.firstOrNull { (id, rect) -> p in rect && id !in currentState.selectedFolderIds }?.key
+                .also { if (it == null) reorder.dragTo(p) }
         }
     }
     // Lo empieza la fila (pulsación larga); lo sigue la pantalla, que no se desecha si el auto-scroll saca la fila.
@@ -201,6 +210,7 @@ fun LibraryScreen(
         while (true) {
             drag.backProgress.animateTo(1f, tween(BackDwellMs, easing = LinearEasing))
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            reorder.cancel() // se la llevan a otra carpeta
             currentOnDragUp()
             drag.backProgress.snapTo(0f)
             withFrameNanos { } // que llegue el estado nuevo antes de mirar si aún hay a dónde subir
@@ -211,7 +221,10 @@ fun LibraryScreen(
     DragDropBox(
         state = drag,
         findTarget = findTarget,
-        onDrop = { target -> if (target != null) currentOnMove(target) },
+        onDrop = { target ->
+            val order = reorder.finish()
+            if (target != null) currentOnMove(target) else if (order != null) onReorder(order)
+        },
         badge = {
             DragBadge(
                 count = if (state.selectedFolderIds.isNotEmpty()) state.selectedFolderIds.size else state.selectedUrls.size,
@@ -269,7 +282,7 @@ fun LibraryScreen(
                 ) { folderId ->
                     // La lista de esa carpeta (no la abierta): la saliente conserva la suya mientras se va.
                     val folders = state.folders.filter { it.parentId == folderId }
-                    val songs = state.songsIn(folderId)
+                    val songs = state.songsIn(folderId).let { list -> if (folderId == state.currentFolderId) reorder.sorted(list) { it.url } else list }
                     val listState = rememberLazyListState()
                     if (folderId == state.currentFolderId) SideEffect { drag.list = listState }
                     // Solo opacidad: la primera descarga o el último borrado cambian la vista sin saltos.
@@ -341,20 +354,26 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
-                                items(songs, key = { it.url }) { song ->
+                                itemsIndexed(songs, key = { _, it -> it.url }) { index, song ->
                                     val selected = song.url in state.selectedUrls
+                                    DisposableEffect(song.url) { onDispose { reorder.forget(song.url) } }
                                     // animateItem: la fila borrada (o movida) se desvanece y las de abajo suben.
                                     SelectableRow(
                                         selected = selected,
                                         selecting = state.isSelecting,
                                         onToggle = { onToggleSelected(song) },
                                         onLongPress = { position ->
+                                            // Con otras marcadas se arrastran todas, y solo a una carpeta.
+                                            val alone = (currentState.selectedUrls - song.url).isEmpty()
                                             onStartDrag(song)
+                                            if (alone) reorder.start(song.url, songs.map { it.url })
                                             startDrag(position)
                                         },
                                         dimmed = { drag.active && selected },
+                                        actions = reorderActions(songs.map { it.url }, index, onReorder),
                                         modifier = Modifier
                                             .animateItem()
+                                            .onGloballyPositioned { reorder.place(song.url, it.boundsInRoot()) }
                                             .semantics { if (state.isSelecting) this.selected = selected },
                                     ) {
                                         SongItem(
@@ -456,7 +475,7 @@ private fun LibraryScreenPreview() {
                     storage = PREVIEW_STORAGE,
                     storageExpanded = false,
                 ),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
             )
         }
     }
@@ -467,7 +486,7 @@ private fun LibraryScreenPreview() {
 private fun LibraryScreenEmptyPreview() {
     LiroTheme(darkTheme = false) {
         Surface(color = MaterialTheme.colorScheme.background) {
-            LibraryScreen(LibraryUiState(songs = emptyList(), storage = PREVIEW_STORAGE.copy(songsBytes = 0)), {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+            LibraryScreen(LibraryUiState(songs = emptyList(), storage = PREVIEW_STORAGE.copy(songsBytes = 0)), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
         }
     }
 }

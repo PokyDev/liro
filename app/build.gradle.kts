@@ -15,8 +15,8 @@ android {
         applicationId = "com.liro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.9-alpha"
+        versionCode = 12
+        versionName = "2.0-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

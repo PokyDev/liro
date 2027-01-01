@@ -52,7 +52,8 @@ import com.liro.model.Song
 fun SelectableRow(
     selected: Boolean,
     selecting: Boolean,
-    onToggle: () -> Unit,
+    /** null: no se marca, solo se arrastra (la cola del reproductor). */
+    onToggle: (() -> Unit)?,
     /** Pulsación larga, con el dedo en coordenadas de la raíz (la Biblioteca empieza ahí el arrastre). */
     onLongPress: (Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -69,7 +70,7 @@ fun SelectableRow(
     Box(
         modifier
             .then(if (selecting) Modifier.keepOnTap() else Modifier)
-            .semantics { customActions = listOf(CustomAccessibilityAction(selectLabel) { onToggle(); true }) + actions }
+            .semantics { customActions = listOfNotNull(onToggle?.let { CustomAccessibilityAction(selectLabel) { it(); true } }) + actions }
             .onGloballyPositioned { coordinates = it }
             .pointerInput(Unit) {
                 awaitEachGesture {

@@ -2,9 +2,6 @@ package com.liro.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,18 +48,22 @@ import com.liro.ui.theme.LiroTheme
 private val ClipToggleWidth = 104.dp
 
 /**
- * Audio o video: dos segmentos y una píldora Mint bajo el activo. Al cambiar, el borde que va delante llega antes que el de
- * atrás: la píldora se estira al deslizarse y se recoge al llegar. Mientras baja el clip, un anillo con lo descargado
+ * Audio o video: dos segmentos y una píldora Mint bajo el activo. La píldora sigue a la
+ * imagen ([position]), también mientras se desliza con el dedo: se estira a medio camino y se recoge al llegar. Mientras baja el clip, un anillo con lo descargado
  * rodea el icono de video; sin red o con el aviso de error, ese icono se atenúa. En canciones sin clip no aparece.
  */
 @Composable
 fun ClipToggle(
     state: ClipButtonState,
     video: Boolean,
+    /** 0: la portada; 1: el videoclip. Lambda: cambia en cada fotograma del desplazamiento. */
+    position: () -> Float,
     /** 0–1, o null si no se sabe. Lambda: cambia varias veces por segundo. */
     progress: () -> Float?,
     onSelect: (video: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** En pantalla completa: se dibuja más bajo; lo que se toca mide lo mismo. */
+    small: Boolean = false,
 ) {
     // El último estado visible: al irse se desvanece tal como estaba.
     var shown by remember { mutableStateOf(state) }
@@ -70,21 +71,19 @@ fun ClipToggle(
     AnimatedVisibility(state != ClipButtonState.HIDDEN, modifier, enter = fadeIn(tween(COLOR_MS)), exit = fadeOut(tween(COLOR_MS))) {
         val colors = MaterialTheme.colorScheme
         val blocked = shown == ClipButtonState.BLOCKED
-        val target = if (video) 1f else 0f
-        val lead = spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
-        val trail = spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)
-        val left by animateFloatAsState(target, if (video) trail else lead, label = "clipPillLeft")
-        val right by animateFloatAsState(target, if (video) lead else trail, label = "clipPillRight")
         val pill by animateColorAsState(
             if (video && blocked) colors.surfaceContainerHighest else colors.primaryContainer, tween(COLOR_MS), label = "clipPill",
         )
         val track = colors.surfaceContainerHigh
         Row(
             Modifier
-                .size(ClipToggleWidth, 48.dp) // 48 dp de alto táctil; la pista se dibuja de 40
+                .size(ClipToggleWidth, 48.dp) // 48 dp de alto táctil; la pista se dibuja de 40 o 34
                 .selectableGroup()
                 .drawBehind {
-                    val inset = 4.dp.toPx()
+                    val inset = (if (small) 7.dp else 4.dp).toPx()
+                    val p = position()
+                    val left = p * p
+                    val right = 1f - (1f - p) * (1f - p)
                     drawRoundRect(track, Offset(0f, inset), Size(size.width, size.height - inset * 2), CornerRadius(size.height / 2))
                     val gap = PILL_GAP.toPx()
                     val segment = (size.width - gap * 2) / 2
@@ -187,13 +186,13 @@ private fun ClipToggleLightPreview() = ClipTogglePreview(darkTheme = false)
 private fun ClipTogglePreview(darkTheme: Boolean) = LiroTheme(darkTheme = darkTheme) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(Modifier.padding(8.dp)) {
-            ClipToggle(ClipButtonState.AVAILABLE, video = false, { null }, {})
+            ClipToggle(ClipButtonState.AVAILABLE, video = false, { 0f }, { null }, {})
             Spacer(Modifier.width(8.dp))
-            ClipToggle(ClipButtonState.AVAILABLE, video = true, { null }, {})
+            ClipToggle(ClipButtonState.AVAILABLE, video = true, { 1f }, { null }, {})
             Spacer(Modifier.width(8.dp))
-            ClipToggle(ClipButtonState.LOADING, video = false, { 0.6f }, {})
+            ClipToggle(ClipButtonState.LOADING, video = false, { 0.5f }, { 0.6f }, {})
             Spacer(Modifier.width(8.dp))
-            ClipToggle(ClipButtonState.BLOCKED, video = true, { null }, {})
+            ClipToggle(ClipButtonState.BLOCKED, video = true, { 1f }, { null }, {})
         }
     }
 }

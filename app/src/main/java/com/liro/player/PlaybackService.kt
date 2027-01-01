@@ -23,6 +23,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaConstants
@@ -36,6 +38,7 @@ import com.liro.MainActivity
 import com.liro.R
 import com.liro.data.repository.ClipRepository
 import com.liro.data.repository.ListeningRepository
+import com.liro.data.repository.MixRepository
 import com.liro.data.repository.SettingsRepository
 import com.liro.data.repository.SongKindRepository
 import com.liro.model.PlaybackIssue
@@ -43,6 +46,7 @@ import com.liro.model.RETRY_DELAY_MS
 import com.liro.model.RecoveryStep
 import com.liro.model.SongUnavailableException
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +61,8 @@ import javax.inject.Inject
 
 /**
  * Dueño del reproductor: la música sigue con la app cerrada y se controla desde la notificación, la pantalla de bloqueo
- * y los auriculares. La cola es la playlist de ExoPlayer: el mix de la canción que se tocó (lo arma PlayerViewModel).
+ * y los auriculares. La cola es la playlist de ExoPlayer: el mix de la canción que se tocó (lo arma PlayerViewModel) o una
+ * lista de la Biblioteca o de Favoritos en su orden, a la que [extendList] añade el mix de la última.
  * Notificación: ⏮ ⏯ ⏭ + Modo y Cerrar. Sin lista, Anterior/Siguiente desaparecen dejando su hueco.
  */
 @OptIn(UnstableApi::class)
@@ -70,6 +75,8 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var settings: SettingsRepository
     @Inject lateinit var kinds: SongKindRepository
     @Inject lateinit var clips: ClipRepository
+    @Inject lateinit var clock: PlaybackClock
+    @Inject lateinit var mixes: MixRepository
 
     private lateinit var exoPlayer: ExoPlayer
     private val handler = Handler(Looper.getMainLooper())
@@ -88,6 +95,10 @@ class PlaybackService : MediaSessionService() {
     /** Canción cuyo videoclip ya se preparó. */
     private var clipFor: String? = null
     private var clipJob: Job? = null
+    /** La última descargada cuyo mix ya se pidió (aunque fallara): se vuelve a pedir cuando deja de ser la que suena. */
+    private var mixFor: String? = null
+    private var mixJob: Job? = null
+    private var mixLoading = false
 
     override fun onCreate() {
         super.onCreate()
@@ -98,6 +109,7 @@ class PlaybackService : MediaSessionService() {
                 .apply { setSmallIcon(R.drawable.ic_notification) },
         )
         exoPlayer = buildExoPlayer().apply { addListener(PlayerEvents()) }
+        clock.player = exoPlayer
         // Tocar la notificación abre la app con el detalle de la canción, como tocar el mini-player.
         val openPlayer = PendingIntent.getActivity(
             this, 0,
@@ -124,6 +136,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(retry)
         clearClip()
         scope.cancel()
+        clock.player = null
         session?.run {
             player.release()
             release()
@@ -136,10 +149,10 @@ class PlaybackService : MediaSessionService() {
         // El "oído" de las ondas: analiza el audio decodificado que suena.
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(TeeAudioProcessor(analyzer))).build()
+                clock.watch(DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(TeeAudioProcessor(analyzer))).build())
         }
         return ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolver.dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolver.dataSourceFactory).setLoadErrorHandlingPolicy(StreamLoadErrorPolicy()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ true,
@@ -182,6 +195,7 @@ class PlaybackService : MediaSessionService() {
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
                 putString(KEY_MODE, mode.name)
+                putBoolean(KEY_MIX_LOADING, mixLoading)
                 recovery?.let {
                     putString(KEY_ISSUE, it.issue.name)
                     putString(KEY_RECOVERY, it.step.name)
@@ -209,11 +223,13 @@ class PlaybackService : MediaSessionService() {
     /**
      * No suena: aviso con el motivo y 3 s → un reintento → otra subida del mismo tema → la siguiente de la cola.
      * Sin conexión no se salta (la siguiente tampoco sonaría): se reintenta cada 3 s hasta que vuelva la red.
+     * Si YouTube bloqueó la conexión se para a la primera: insistir o saltar solo alarga el bloqueo.
      */
     private fun recover(item: MediaItem, issue: PlaybackIssue) {
         val current = recovery?.takeIf { it.url == item.mediaId }
         val offlineAgain = issue == PlaybackIssue.OFFLINE && current?.step == RecoveryStep.RETRYING
         when {
+            issue == PlaybackIssue.BLOCKED && resolver.blocked -> setRecovery(Recovery(item.mediaId, issue, RecoveryStep.FAILED))
             current == null || current.step == RecoveryStep.FAILED || offlineAgain -> {
                 setRecovery(Recovery(item.mediaId, issue, RecoveryStep.WAITING, SystemClock.elapsedRealtime() + RETRY_DELAY_MS))
                 handler.removeCallbacks(retry)
@@ -287,7 +303,56 @@ class PlaybackService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(mediaItems.map { it.buildUpon().setUri(it.mediaId).build() }.toMutableList())
+            Futures.immediateFuture(mediaItems.map { it.playable() }.toMutableList())
+    }
+
+    private fun MediaItem.playable() = buildUpon().setUri(mediaId).build()
+
+    /** Suena la última de una lista (Biblioteca o Favoritos) y detrás no hay nada: ella. Si no, null. */
+    private fun listEnd(): MediaItem? {
+        val info = QueueInfo.of(exoPlayer.playlistMetadata)
+        val atEnd = info.source != null && exoPlayer.mediaItemCount == info.localCount &&
+            exoPlayer.currentMediaItemIndex == info.localCount - 1
+        return if (atEnd) exoPlayer.currentMediaItem else null
+    }
+
+    /**
+     * Empieza la última de la lista: su mix se busca ya, para que la música siga sin pausa. Aquí y no en la UI: así no se para
+     * con la app cerrada.
+     */
+    private fun extendList() {
+        val last = listEnd()
+        if (last?.mediaId == mixFor) return
+        mixJob?.cancel()
+        mixFor = last?.mediaId
+        setMixLoading(last != null)
+        if (last == null) return
+        mixJob = scope.launch(Dispatchers.Main) {
+            val seed = last.toSong()
+            val queue = List(exoPlayer.mediaItemCount) { exoPlayer.getMediaItemAt(it).toSong() }
+            val songs = try {
+                mixes.resume(seed, queue).songs
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (listEnd()?.mediaId != last.mediaId) return@launch
+            if (songs.isNotEmpty()) {
+                exoPlayer.playlistMetadata =
+                    QueueInfo.of(exoPlayer.playlistMetadata).copy(seedTitle = seed.title, seedUrl = seed.url).toMetadata()
+                exoPlayer.addMediaItems(songs.map { it.toMediaItem().playable() })
+                // Terminó antes de que llegara el mix: sigue donde se quedó esperando.
+                if (exoPlayer.playbackState == Player.STATE_ENDED && mode == PlaybackMode.AUTO_NEXT) exoPlayer.seekToNextMediaItem()
+            }
+            setMixLoading(false)
+        }
+    }
+
+    private fun setMixLoading(loading: Boolean) {
+        if (loading == mixLoading) return
+        mixLoading = loading
+        publishExtras()
     }
 
     /**
@@ -335,6 +400,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class PlayerEvents : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_PLAYLIST_METADATA_CHANGED,
+                )
+            ) {
+                extendList()
+            }
+        }
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // Sin modo, la canción para al terminar y vuelve al principio: Play la repite, no salta a la siguiente.
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
@@ -354,6 +430,11 @@ class PlaybackService : MediaSessionService() {
         // También con Repetir: cada vuelta es otra escucha.
         // Cargó (aunque esté en pausa): la recuperación terminó bien.
         override fun onPlaybackStateChanged(playbackState: Int) {
+            val current = recovery
+            // Reintentar tras un bloqueo: que se vea que lo intenta.
+            if (playbackState == Player.STATE_BUFFERING && current?.step == RecoveryStep.FAILED && current.issue == PlaybackIssue.BLOCKED) {
+                setRecovery(current.copy(step = RecoveryStep.RETRYING))
+            }
             if (playbackState != Player.STATE_READY) return
             setRecovery(null)
             prepareClip()
@@ -361,7 +442,10 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             ended = false
+            val failed = recovery != null
             setRecovery(null)
+            // El error dejó el reproductor parado: sin prepararlo, la canción a la que se pasa no sonaría.
+            if (failed && mediaItem != null && exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
             restartCount()
             if (mediaItem?.mediaId != clipFor) clearClip()
             if (exoPlayer.playbackState == Player.STATE_READY) prepareClip() // sin pausa entre canciones no hay otro aviso
@@ -388,6 +472,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_MODE = "liro.MODE"
         const val ACTION_CLOSE = "liro.CLOSE"
         const val KEY_MODE = "liro.mode"
+        const val KEY_MIX_LOADING = "liro.mixLoading"
         const val KEY_ISSUE = "liro.issue"
         const val KEY_RECOVERY = "liro.recovery"
         /** `SystemClock.elapsedRealtime()` en que termina la cuenta atrás; 0 sin cuenta. */
@@ -396,6 +481,14 @@ class PlaybackService : MediaSessionService() {
 }
 
 private data class Recovery(val url: String, val issue: PlaybackIssue, val step: RecoveryStep, val retryAt: Long = 0)
+
+/** Repetir la carga vuelve a pedir la canción a YouTube (3 veces, por defecto): con la conexión bloqueada, no. */
+@OptIn(UnstableApi::class)
+internal class StreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if ((loadErrorInfo.exception as? SongUnavailableException)?.issue == PlaybackIssue.BLOCKED) C.TIME_UNSET
+        else super.getRetryDelayMsFor(loadErrorInfo)
+}
 
 /** El motivo que viene en la cadena de causas; un 403 que persiste es YouTube rechazando la conexión. */
 internal fun playbackIssueOf(error: Throwable): PlaybackIssue {

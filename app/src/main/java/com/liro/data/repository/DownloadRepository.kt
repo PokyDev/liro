@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -38,8 +39,15 @@ open class DownloadRepository @Inject constructor(
     private val workManager: Provider<WorkManager>,
     @ApplicationContext private val context: Provider<Context>,
 ) {
-    /** Lo descargado, lo más reciente primero, con la portada local. */
+    /** Lo descargado, en el orden de la Biblioteca, con la portada local. */
     open val songs: Flow<List<Song>> get() = dao.observeAll().map { list -> list.map { it.toSong() } }
+
+    /** Las canciones de una carpeta (sin las de sus subcarpetas), en su orden. */
+    open fun songsIn(folderId: Long): Flow<List<Song>> =
+        dao.observeAll().map { list -> list.filter { it.folderId == folderId }.map { it.toSong() } }.distinctUntilChanged()
+
+    /** Deja las canciones de una carpeta en el orden de [urls]. */
+    open suspend fun reorder(urls: List<String>) = dao.reorder(urls)
 
     /** Por URL: en qué carpeta de la Biblioteca está cada canción y cuánto ocupa en disco. */
     open val locations: Flow<Map<String, SongLocation>>

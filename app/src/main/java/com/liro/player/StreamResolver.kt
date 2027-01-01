@@ -47,6 +47,9 @@ class StreamResolver @Inject constructor(
     val dataSourceFactory: DataSource.Factory =
         ResolvingDataSource.Factory(youtubeMediaDataSourceFactory(context)) { spec -> resolve(spec) }
 
+    /** YouTube bloqueó la conexión: ninguna canción sonaría, no solo esta. */
+    val blocked: Boolean get() = repository.blocked
+
     /** Tras un 403 la URL guardada no sirve: la próxima apertura la pide otra vez. */
     fun invalidate(songUrl: String) = _details.update { it - songUrl }
 
@@ -91,6 +94,7 @@ class StreamResolver @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                if (blocked) throw SongUnavailableException(PlaybackIssue.BLOCKED)
                 // la siguiente
             }
         }

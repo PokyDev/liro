@@ -13,4 +13,6 @@ data class FavoriteEntity(
     val thumbnailUrl: String?,
     val artworkUrl: String?,
     val addedAt: Long,
+    /** El orden del usuario, de menor a mayor. Una nueva lleva la hora en que se marcó: cae al final. */
+    val position: Long,
 )

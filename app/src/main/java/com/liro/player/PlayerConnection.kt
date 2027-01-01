@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -40,9 +41,17 @@ data class PlaybackState(
     val recoveryStep: RecoveryStep? = null,
     /** `SystemClock.elapsedRealtime()` en que acaba la cuenta atrás; 0 sin cuenta. */
     val retryAt: Long = 0,
-    /** La cola (el mix) y dónde está la canción que suena; -1 sin canción. */
+    /** La cola y dónde está la canción que suena; -1 sin canción. */
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
+    /** La lista que suena en su orden (Biblioteca o Favoritos); null si se tocó en otro sitio. */
+    val source: QueueSource? = null,
+    /** null = la raíz de la Biblioteca. */
+    val sourceName: String? = null,
+    /** Cuántas canciones del principio de la cola son esa lista; las demás son el mix de la última. */
+    val localCount: Int = 0,
+    /** El servicio busca el mix que sigue a la última de la lista. */
+    val mixLoading: Boolean = false,
     /** La canción de la que salió el mix ("Mix de …"); null si no se sabe. */
     val mixSeedTitle: String? = null,
     /** Su URL: con ella el mix se rehace si la app se cerró. */
@@ -58,6 +67,7 @@ class PlayerConnection @Inject constructor(
     @ApplicationContext context: Context,
     analyzer: SpectrumAnalyzer,
     resolver: StreamResolver,
+    private val clock: PlaybackClock,
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -96,12 +106,61 @@ class PlayerConnection @Inject constructor(
 
     val positionMs: Long get() = controller?.currentPosition ?: 0
 
+    /** La del reproductor, sin estimar: para lo que tiene que ir a la par. */
+    val exactPositionMs: Long get() = clock.positionMs ?: positionMs
+
     /** Empieza [song] sola, como semilla de un mix nuevo: la cola llega después con [syncQueue]. */
     fun play(song: Song) = withController { c ->
+        c.playlistMetadata = QueueInfo(seedTitle = song.title, seedUrl = song.url).toMetadata()
         c.setMediaItem(song.toMediaItem())
-        c.playlistMetadata = MediaMetadata.Builder().setTitle(song.title).setExtras(bundleOf(KEY_SEED_URL to song.url)).build()
         c.prepare()
         c.play()
+    }
+
+    /**
+     * La cola pasa a ser [songs], una lista de la Biblioteca o de Favoritos en su orden, y suena la de [index]. Si ya sonaba, no se corta.
+     * El mix que sigue a la última lo pone el servicio.
+     */
+    fun playList(songs: List<Song>, index: Int, source: QueueSource, sourceName: String?) = withController { c ->
+        c.playlistMetadata = QueueInfo(source, sourceName, localCount = songs.size).toMetadata()
+        val items = songs.map { it.toMediaItem() }
+        if (c.currentMediaItem?.mediaId == songs[index].url) {
+            c.surroundCurrent(items.take(index), items.drop(index + 1), c.mediaItemCount)
+            if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition()
+        } else {
+            c.setMediaItems(items, index, C.TIME_UNSET)
+        }
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
+    /** La lista que suena cambió (orden, añadidas, quitadas): la cola la sigue sin cortar la canción. */
+    fun syncList(source: QueueSource, songs: List<Song>) = withController { c ->
+        val info = QueueInfo.of(c.playlistMetadata)
+        val queue = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }
+        val index = c.currentMediaItemIndex
+        if (info.source != source || index !in queue.indices || info.localCount > queue.size) return@withController
+        if (songs.map { it.url } == queue.take(info.localCount)) return@withController
+        val sync = folderSync(queue, index, info, songs) { it.url }
+        val before = sync.before.map { it.toMediaItem() }
+        val inMix = index >= info.localCount
+        if (inMix) {
+            c.replaceMediaItems(0, info.localCount, before)
+        } else {
+            c.surroundCurrent(before, sync.after.map { it.toMediaItem() }, if (sync.keepMix) info.localCount else queue.size)
+        }
+        c.playlistMetadata = info.copy(
+            localCount = before.size + sync.after.size + if (inMix) 0 else 1,
+            seedTitle = info.seedTitle.takeIf { sync.keepMix },
+            seedUrl = info.seedUrl.takeIf { sync.keepMix },
+        ).toMetadata()
+    }
+
+    /** Cambia lo que rodea a la que suena; de lo de después, hasta [end]. Primero eso: cambiar lo de antes mueve su índice. */
+    private fun MediaController.surroundCurrent(before: List<MediaItem>, after: List<MediaItem>, end: Int) {
+        val current = currentMediaItemIndex
+        replaceMediaItems(current + 1, end, after)
+        replaceMediaItems(0, current, before)
     }
 
     /** Más canciones al final de la cola. */
@@ -123,10 +182,7 @@ class PlayerConnection @Inject constructor(
         val target = if (index >= 0) queue.map { it.toMediaItem() } else listOf(current)
         val targetIndex = index.coerceAtLeast(0)
         if (target.map { it.mediaId } == List(c.mediaItemCount) { c.getMediaItemAt(it).mediaId }) return@withController
-        // Primero lo de después: cambiar lo de antes mueve el índice de la actual.
-        val currentIndex = c.currentMediaItemIndex
-        c.replaceMediaItems(currentIndex + 1, c.mediaItemCount, target.drop(targetIndex + 1))
-        c.replaceMediaItems(0, currentIndex, target.take(targetIndex))
+        c.surroundCurrent(target.take(targetIndex), target.drop(targetIndex + 1), c.mediaItemCount)
     }
 
     fun playPause() = withController { c ->
@@ -174,6 +230,7 @@ class PlayerConnection @Inject constructor(
     private fun publish() {
         val c = controller ?: return
         val song = c.currentMediaItem?.toSong()
+        val info = QueueInfo.of(c.playlistMetadata)
         val queue = queue ?: List(c.mediaItemCount) { c.getMediaItemAt(it).toSong() }.also { queue = it }
         _state.value = PlaybackState(
             song = song,
@@ -190,13 +247,16 @@ class PlayerConnection @Inject constructor(
             retryAt = c.sessionExtras.getLong(PlaybackService.KEY_RETRY_AT),
             queue = queue,
             queueIndex = if (song == null) -1 else c.currentMediaItemIndex,
-            mixSeedTitle = c.playlistMetadata.title?.toString(),
-            mixSeedUrl = c.playlistMetadata.extras?.getString(KEY_SEED_URL),
+            source = info.source,
+            sourceName = info.sourceName,
+            localCount = info.localCount.coerceAtMost(queue.size), // cambiando la cola, los metadatos llegan después
+            mixLoading = c.sessionExtras.getBoolean(PlaybackService.KEY_MIX_LOADING),
+            mixSeedTitle = info.seedTitle,
+            mixSeedUrl = info.seedUrl,
         )
     }
 }
 
-private const val KEY_SEED_URL = "liro.seedUrl"
 private const val KEY_DURATION = "liro.duration"
 private const val KEY_THUMBNAIL = "liro.thumbnail"
 private const val KEY_VIEWS = "liro.views"

@@ -42,7 +42,8 @@ class FavoritesViewModelTest {
         val list = MutableStateFlow(emptyList<Song>())
         override val favoriteUrls: Flow<Set<String>> get() = list.map { songs -> songs.mapTo(HashSet()) { it.url } }
         override val songs: Flow<List<Song>> get() = list
-        override suspend fun add(song: Song) { list.value = listOf(song) + list.value }
+        override suspend fun add(song: Song) { list.value += song }
+        override suspend fun reorder(urls: List<String>) { list.value = urls.map { url -> list.value.first { it.url == url } } }
         override suspend fun remove(url: String) = remove(setOf(url))
         override suspend fun remove(urls: Set<String>) { list.value = list.value.filter { it.url !in urls } }
 
@@ -188,6 +189,20 @@ class FavoritesViewModelTest {
     }
 
     @Test
+    fun `las favoritas se reordenan al momento y una nueva va al final`() = runTest(dispatcher) {
+        val favorites = FakeFavorites().apply { list.value = three }
+        val vm = viewModel(favorites)
+        runCurrent()
+        vm.onReorder(listOf("u3", "u1", "u2"))
+        assertEquals(listOf("u3", "u1", "u2"), vm.uiState.value.visibleSongs!!.map { it.url })
+        runCurrent()
+        assertEquals(listOf("u3", "u1", "u2"), favorites.list.value.map { it.url })
+        vm.onFavoriteClick(Song("u4", "Nueva", "Artista", 200))
+        runCurrent()
+        assertEquals(listOf("u3", "u1", "u2", "u4"), vm.uiState.value.visibleSongs!!.map { it.url })
+    }
+
+    @Test
     fun `dentro de una lista se reordena y quitar pide dos toques y solo la saca de la lista`() = runTest(dispatcher) {
         val favorites = FakeFavorites().apply { list.value = three }
         val vm = viewModel(favorites)
@@ -200,7 +215,7 @@ class FavoritesViewModelTest {
         runCurrent()
         vm.onOpenPlaylist(vm.uiState.value.playlists.single())
 
-        vm.onMoveBy(three[2], -2)
+        vm.onReorder(listOf("u3", "u1", "u2"))
         runCurrent()
         assertEquals(listOf("u3", "u1", "u2"), vm.uiState.value.visibleSongs!!.map { it.url })
 

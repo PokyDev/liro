@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp as lerpRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -87,6 +89,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.liro.R
 import com.liro.model.DownloadState
+import com.liro.model.LyricLine
+import com.liro.model.Lyrics
 import com.liro.model.Song
 import com.liro.model.SongDetails
 import com.liro.ui.components.Artwork
@@ -99,12 +103,12 @@ import com.liro.ui.components.FavoriteButton
 import com.liro.ui.components.FullscreenButton
 import com.liro.ui.components.HeaderBar
 import com.liro.ui.components.ImmersiveButton
+import com.liro.ui.components.LyricsButton
 import com.liro.ui.components.MiniPlayer
 import com.liro.ui.components.ModeToggle
 import com.liro.ui.components.PlayPauseButton
 import com.liro.ui.components.SkipButton
 import com.liro.ui.components.Waveform
-import com.liro.ui.components.ThemeToggleButton
 import com.liro.ui.components.AlternativeBadge
 import com.liro.ui.components.PlaybackIssueNotice
 import com.liro.ui.components.Progress
@@ -127,7 +131,6 @@ fun PlayerRoute(
     mixSheet: MixSheetState,
     darkTheme: Boolean,
     onBack: () -> Unit,
-    onToggleTheme: () -> Unit,
     /** El usuario pidió pantalla completa; [landscape]: la pantalla ya giró y el layout es el horizontal. */
     fullscreen: Boolean,
     landscape: Boolean,
@@ -135,7 +138,7 @@ fun PlayerRoute(
     /** El corazón de las filas del mix; recibe si se oculta. */
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
     /** Descargar y el corazón, en la fila de vistas y likes. */
-    songActions: @Composable (Song) -> Unit = {},
+    songActions: @Composable (Song, iconSize: Dp) -> Unit = { _, _ -> },
     /** Lleva el arrastre vertical: funciona desde cualquier punto de la pantalla. */
     modifier: Modifier = Modifier,
 ) {
@@ -165,9 +168,9 @@ fun PlayerRoute(
         onMixAnchor = mixSheet::animateTo,
         onSheetTravel = { mixSheet.stepPx = it / 2f },
         onMixSongClick = viewModel::onMixSongClick,
+        onMixReorder = viewModel::onReorder,
         darkTheme = darkTheme,
         onBack = onBack,
-        onToggleTheme = onToggleTheme,
         onPlayPause = viewModel::onPlayPause,
         onPrevious = viewModel::onPrevious,
         onNext = viewModel::onNext,
@@ -184,6 +187,8 @@ fun PlayerRoute(
         landscape = landscape,
         onToggleFullscreen = onToggleFullscreen,
         onVideoModeSelected = viewModel::onVideoModeSelected,
+        onToggleLyrics = viewModel::onToggleLyrics,
+        onRetryLyrics = viewModel::onRetryLyrics,
         clipHost = clipHost,
         clipProgress = { live.value.clipProgress },
         onAttachClip = viewModel::attachClip,
@@ -212,9 +217,9 @@ fun PlayerScreen(
     mixNestedScroll: NestedScrollConnection,
     onMixAnchor: (Int) -> Unit,
     onMixSongClick: (Int) -> Unit,
+    onMixReorder: (List<String>) -> Unit = {},
     darkTheme: Boolean,
     onBack: () -> Unit,
-    onToggleTheme: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -226,14 +231,17 @@ fun PlayerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     favorite: (@Composable (Song, hidden: Boolean) -> Unit)? = null,
-    songActions: @Composable (Song) -> Unit = {},
+    songActions: @Composable (Song, iconSize: Dp) -> Unit = { _, _ -> },
     onToggleImmersive: () -> Unit = {},
     fullscreen: Boolean = false,
     landscape: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     /** Cuánto recorre la hoja en pantalla completa, para que siga al dedo. */
     onSheetTravel: (Float) -> Unit = {},
-    onVideoModeSelected: (Boolean) -> Unit = {},
+    /** Devuelve si se acepta: si no, la imagen vuelve a su sitio. */
+    onVideoModeSelected: (Boolean) -> Boolean = { false },
+    onToggleLyrics: () -> Unit = {},
+    onRetryLyrics: () -> Unit = {},
     clipHost: () -> ClipHost = { ClipHost.DETAIL },
     clipProgress: () -> Float? = { null },
     onAttachClip: (TextureView) -> Unit = {},
@@ -254,13 +262,14 @@ fun PlayerScreen(
     val density = LocalDensity.current
     // En pantalla completa el borde se posa sobre la banda de controles; en vertical, abajo del todo.
     var bandHeight by remember { mutableIntStateOf(0) }
-    val peekPx = with(density) {
-        if (landscape) (MixPeekHeightWide + FullscreenBottomGap).toPx() + bandHeight
+    val peekBase = with(density) {
+        if (landscape) (MixPeekHeightWide + FullscreenBottomGap).toPx()
         else MixPeekHeight.toPx() + WindowInsets.navigationBars.getBottom(density)
     }
-    if (landscape) {
-        val travel = (geo.rootSize.height - miniHeight - peekPx).coerceAtLeast(1f)
-        LaunchedEffect(travel) { onSheetTravel(travel) }
+    // La banda cambia de alto en cada fotograma mientras entra la letra: nunca se lee al componer.
+    val peekPx = { if (landscape) peekBase + bandHeight else peekBase }
+    if (landscape) LaunchedEffect(peekBase) {
+        snapshotFlow { (geo.rootSize.height - miniHeight - peekPx()).coerceAtLeast(1f) }.collect { onSheetTravel(it) }
     }
     val background = MaterialTheme.colorScheme.background
     // El reproductor se ve oscuro también con la app en claro. Los colores cambian a medio camino, con todo ello fundido; con
@@ -282,26 +291,57 @@ fun PlayerScreen(
     )
     // Lo que se ve de los controles en pantalla completa: ocultos, vuelven a la vista al tirar de la hoja.
     val controlsAlpha = { enter.value * controls.alpha.value }
+    // 0: los controles; 1: la letra en su sitio. Una sola animación para los dos layouts: al girar sigue como estaba.
+    val lyricsAnim = remember { Animatable(if (state.lyricsShown) 1f else 0f) }
+    LaunchedEffect(state.lyricsShown) {
+        lyricsAnim.animateTo(if (state.lyricsShown) 1f else 0f, tween(LYRICS_MS, easing = FastOutSlowInEasing))
+    }
+    val lyrics = { if (landscape) 0f else lyricsAnim.value }
+    // En pantalla completa no tapa los controles: los aparta a la derecha.
+    val wideLyrics = { if (landscape) lyricsAnim.value else 0f }
+    // Donde empieza la letra. Se queda donde estaba el título al abrirla: si la siguiente canción lo tiene más largo, no salta.
+    var lyricsTop by remember { mutableStateOf<Float?>(null) }
+    val fill = animateFloatAsState(if (state.immersive) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "imageFill")
+    val slide = rememberClipSlide(state.videoMode)
+    val slideModifier = Modifier.clipSlideGesture(
+        slide = slide,
+        // Con la hoja subida la imagen está en su cuadro y lo horizontal no es de ella.
+        enabled = !mixTouched && (state.clipButton == ClipButtonState.AVAILABLE || state.clipButton == ClipButtonState.LOADING),
+        ready = state.clipReady && state.clipAspect != null,
+        video = state.videoMode,
+        width = geo::width,
+        onSelect = onVideoModeSelected,
+    )
+    // Lo que sale se va en la primera mitad y lo que entra llega en el resto: los textos no se pisan.
+    val controlsShown = { 1f - (lyrics() / 0.5f).coerceIn(0f, 1f) }
+    // Fuera de la capa que se funde: dentro, recortaría lo que baja.
+    val lyricsShift = Modifier.graphicsLayer { translationY = lyrics() * LYRICS_SHIFT.toPx() }
+    val waveLevels = { if (controlsShown() > 0f) levels() else emptyList() } // tapadas por la letra, las ondas no se animan
+    val lyricsComposed by remember { derivedStateOf { lyricsAnim.value > 0f } }
+    val toggleLyrics = {
+        if (mix() > 0f) onMixAnchor(0) // desde la portada con la lista asomando
+        onToggleLyrics()
+    }
     val header = @Composable {
         PlayerHeader(
             state = state,
             fullscreen = fullscreen,
             landscape = landscape,
-            darkTheme = darkTheme,
             // Al subir la hoja la imagen va siempre a su cuadro: ahí el modo no se nota, y a pantalla completa no se entra.
             modesAlpha = { if (landscape) 1f else 1f - (mix() / 0.5f).coerceIn(0f, 1f) },
             clipProgress = clipProgress,
+            clipPosition = { slide.value },
             onBack = onBack,
             onToggleImmersive = onToggleImmersive,
             onToggleFullscreen = onToggleFullscreen,
-            onToggleTheme = onToggleTheme,
-            onVideoModeSelected = onVideoModeSelected,
+            onVideoModeSelected = { onVideoModeSelected(it) },
+            onToggleLyrics = toggleLyrics,
         )
     }
-    val buttons = @Composable {
+    val buttons = @Composable { size: ButtonsSize ->
         PlayerButtons(
             state = state,
-            compact = landscape,
+            size = size,
             onPlayPause = onPlayPause,
             onPrevious = {
                 forward = false
@@ -319,6 +359,7 @@ fun PlayerScreen(
         modifier
             .fillMaxSize()
             .then(if (landscape) Modifier.watchTouches(controls) else Modifier)
+            .then(slideModifier)
             .onPlaced {
                 geo.root = it
                 geo.rootSize = it.size
@@ -336,6 +377,14 @@ fun PlayerScreen(
                 mix = { if (landscape) 0f else mix().coerceIn(0f, 1f) },
                 landscape = landscape,
                 background = background,
+                fill = { fill.value },
+                slide = slide,
+                // Con la letra abierta la imagen entera acaba antes que ella.
+                bottom = { full ->
+                    val top = lyricsTop
+                    if (top == null) full else lerpFloat(full, top - with(density) { (LYRICS_LIFT + ART_GAP).toPx() }, lyrics())
+                },
+                lyrics = wideLyrics,
                 clipActive = { current && clipHost() == ClipHost.DETAIL },
                 onAttachClip = onAttachClip,
                 onDetachClip = onDetachClip,
@@ -347,6 +396,7 @@ fun PlayerScreen(
                 swap = swap,
                 // La hoja las tapa al subir.
                 alpha = { controlsAlpha() * (1f - mix().coerceIn(0f, 1f)) },
+                lyrics = wideLyrics,
                 positionMs = positionMs,
                 onImageArea = { geo.free = geo.boundsOf(it) },
                 onBandHeight = { bandHeight = it },
@@ -356,7 +406,7 @@ fun PlayerScreen(
                 onRetry = onRetry,
                 songActions = songActions,
                 header = header,
-                buttons = buttons,
+                buttons = { buttons(ButtonsSize.SMALL) },
             )
         } else ImmersiveTheme(darkScheme) { Scaffold(
             modifier = Modifier.graphicsLayer { alpha = enter.value },
@@ -399,19 +449,24 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .onGloballyPositioned { if (current) geo.free = geo.boundsOf(it) },
+                                .onGloballyPositioned { if (current) geo.free = geo.boundsOf(it) }
+                                // La letra empieza más arriba que el título: el aviso sube con la imagen.
+                                .padding(bottom = if (state.lyricsShown) LYRICS_LIFT + ART_GAP - INFO_GAP else 0.dp),
                         )
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(INFO_GAP))
                         // Los detalles (likes) son de la canción actual: la saliente no los muestra.
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .onGloballyPositioned { infoSlot = geo.boundsOf(it) },
-                        ) {
+                                .onGloballyPositioned {
+                                    infoSlot = geo.boundsOf(it)
+                                    if (current) geo.info = infoSlot
+                                },
+                        ) { FadePlaced(controlsShown, lyricsShift) {
                             SongInfo(
                                 song = shown,
                                 details = if (current) state.details else DetailsState.Loading,
-                                actions = songActions,
+                                actions = { songActions(it, 24.dp) },
                                 // Con la portada a todo el ancho, título y artista bajan sobre su borde inferior.
                                 modifier = Modifier.graphicsLayer {
                                     val m = mix().coerceIn(0f, 1f)
@@ -419,7 +474,7 @@ fun PlayerScreen(
                                     translationY = if (info == null) 0f else m * (geo.artBottom() + ART_GAP.toPx() - info.bottom)
                                 },
                             )
-                        }
+                        } }
                     }
                 }
                 Spacer(Modifier.height(8.dp)) // los botones de la fila de arriba ya traen su aire
@@ -429,7 +484,7 @@ fun PlayerScreen(
                     Modifier
                         .fillMaxWidth()
                         .onGloballyPositioned { geo.lower = geo.boundsOf(it) },
-                ) {
+                ) { FadePlaced(controlsShown, lyricsShift) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -442,7 +497,7 @@ fun PlayerScreen(
                             PlaybackIssueNotice(state.issue, state.recoveryStep, state.retryAt, onRetry)
                         } else {
                             Waveform(
-                                levels,
+                                waveLevels,
                                 state.isPlaying,
                                 Modifier
                                     .onSizeChanged { geo.waveHeight = it.height }
@@ -452,11 +507,50 @@ fun PlayerScreen(
                             Progress(positionMs, state.durationMs, onSeek)
                         }
                         Spacer(Modifier.height(12.dp))
-                        buttons()
+                        buttons(ButtonsSize.LARGE)
+                    }
+                } }
+            }
+        } }
+        if (!lyricsComposed || landscape) {
+            lyricsTop = null
+        } else {
+            if (lyricsTop == null) lyricsTop = geo.info?.top
+            lyricsTop?.let { titleTop ->
+                ImmersiveTheme(true) {
+                    FadePlaced({ ((lyrics() - 0.5f) / 0.5f).coerceIn(0f, 1f) }) {
+                        LyricsPanel(
+                            state = state,
+                            positionMs = positionMs,
+                            onSeek = onSeek,
+                            onRetryLyrics = onRetryLyrics,
+                            onRetryPlayback = onRetry,
+                            buttons = { buttons(ButtonsSize.COMPACT) },
+                            veil = { fill.value },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = with(density) { titleTop.toDp() - LYRICS_LIFT - LyricsVeilRise }.coerceAtLeast(0.dp)),
+                        )
                     }
                 }
             }
-        } }
+        }
+        // No depende de los controles: viendo el videoclip, ellos se ocultan y la letra se queda.
+        if (landscape && lyricsComposed) ImmersiveTheme(true) {
+            val entered = { ((wideLyrics() - 0.5f) / 0.5f).coerceIn(0f, 1f) }
+            FadePlaced({ enter.value * entered() * (1f - mix().coerceIn(0f, 1f)) }) {
+                LyricsSide(
+                    state = state,
+                    positionMs = positionMs,
+                    onSeek = onSeek,
+                    onRetryLyrics = onRetryLyrics,
+                    onRetryPlayback = onRetry,
+                    onTap = { if (controls.hideable) controls.toggle() },
+                    progress = entered,
+                    veil = { fill.value },
+                )
+            }
+        }
         // Con la lista, arriba: el mismo mini-player de la barra. Tocarlo vuelve al reproductor.
         FadePlaced({ ((mix() - 1.5f) / 0.5f).coerceIn(0f, 1f) }) {
             Box(
@@ -472,7 +566,7 @@ fun PlayerScreen(
                     isPlaying = state.isPlaying,
                     isLoading = state.isLoading && !state.isPlaying,
                     playEnabled = state.details !is DetailsState.Error,
-                    levels = levels,
+                    levels = waveLevels,
                     positionMs = positionMs,
                     durationMs = state.durationMs,
                     repeat = state.repeat,
@@ -506,7 +600,7 @@ fun PlayerScreen(
         // La hoja: medida una vez bajo el mini-player y desplazada en su capa, sin volver a medir mientras se arrastra.
         // Reproductor: solo asoma el borde. Portada: su borde queda justo bajo los controles y la lista asoma.
         // Lista: llega al mini-player.
-        MixSheet(
+        FadePlaced(controlsShown) { MixSheet(
             mix = state.mix,
             mixIndex = state.mixIndex,
             seedTitle = state.mixSeedTitle,
@@ -516,6 +610,9 @@ fun PlayerScreen(
             nestedScroll = mixNestedScroll,
             onOpen = { onMixAnchor(2) },
             onSongClick = onMixSongClick,
+            localCount = state.localCount,
+            sourceName = state.sourceName,
+            onReorder = onMixReorder,
             favorite = favorite,
             immersive = darkScheme,
             cover = sheetCover,
@@ -524,6 +621,7 @@ fun PlayerScreen(
                 recolor() * if (landscape) maxOf(controlsAlpha(), (mix() / 0.3f).coerceAtMost(1f)) else enter.value
             },
             wide = landscape,
+            lyrics = { wideLyrics() * (1f - mix().coerceIn(0f, 1f)) },
             listPlaced = { !landscape || mix() > 0f },
             edgeEnabled = controls.shown,
             modifier = Modifier
@@ -533,7 +631,7 @@ fun PlayerScreen(
                     val m = mix()
                     val listTop = miniHeight.toFloat()
                     // Recién medida puede ser más baja que su borde: nunca por encima de la lista.
-                    val peekTop = maxOf(listTop, listTop + size.height - peekPx)
+                    val peekTop = maxOf(listTop, listTop + size.height - peekPx())
                     if (landscape) {
                         translationY = lerpFloat(peekTop, listTop, m / 2f) - listTop
                         return@graphicsLayer
@@ -542,7 +640,7 @@ fun PlayerScreen(
                     val top = if (m <= 1f) lerpFloat(peekTop, coverTop, m) else lerpFloat(coverTop, listTop, m - 1f)
                     translationY = top - listTop
                 },
-        )
+        ) }
         // La hoja siempre llega al borde inferior: tapa la franja de la barra de navegación del sistema para que la lista
         // nunca se vea bajo ella.
         val sheetColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -568,6 +666,8 @@ internal class DetailGeometry {
     var rootSize by mutableStateOf(IntSize.Zero)
     /** Lo que queda libre entre el header y el título de la canción actual. */
     var free by mutableStateOf<Rect?>(null)
+    /** Título, artista y botones de la canción actual. */
+    var info by mutableStateOf<Rect?>(null)
     var lower by mutableStateOf<Rect?>(null)
     var waveHeight by mutableIntStateOf(0)
 
@@ -602,6 +702,8 @@ internal class DetailGeometry {
 
 /** Espacio entre la portada y lo que tiene al lado: los datos si va a todo el ancho, el header si se ve entera. */
 private val ART_GAP = 16.dp
+/** Entre la imagen y el título. */
+private val INFO_GAP = 24.dp
 private val WAVE_GAP = 8.dp
 
 /**
@@ -609,7 +711,8 @@ private val WAVE_GAP = 8.dp
  * se amplía hasta cubrirla entera (los lados quedan fuera) y, con [mix] de 0 a 1, se recoge en su sitio bajo el header.
  * Sin modo inmersivo, los dos se ven enteros en el hueco entre el header y el título.
  * En pantalla completa el video, si no llena, se ve entero en toda la pantalla: los controles van encima.
- * Apartar la portada es lo que enseña el video: en audio sigue corriendo debajo, y verlo es inmediato.
+ * Apartar la portada es lo que enseña el video: en audio sigue corriendo debajo, y verlo es inmediato. Con el clip listo son dos
+ * páginas que se deslizan juntas ([slide]); si el clip llega con el modo Video ya puesto, o cambia la canción, se funden.
  */
 @Composable
 private fun Backdrop(
@@ -620,6 +723,13 @@ private fun Backdrop(
     mix: () -> Float,
     landscape: Boolean,
     background: Color,
+    /** 1: la imagen llena la pantalla; 0: se ve entera. */
+    fill: () -> Float,
+    slide: ClipSlide,
+    /** Hasta dónde llega la imagen entera, a partir del final de su hueco. */
+    bottom: (Float) -> Float,
+    /** En pantalla completa, 1 con la letra abierta: el video entero se recoge en el hueco que le deja. */
+    lyrics: () -> Float,
     clipActive: () -> Boolean,
     onAttachClip: (TextureView) -> Unit,
     onDetachClip: (TextureView) -> Unit,
@@ -631,13 +741,21 @@ private fun Backdrop(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
         label = "artworkScale",
     )
-    val clipAlpha by animateFloatAsState(if (current && state.clipShown) 1f else 0f, tween(CLIP_FADE_MS), label = "clip")
+    // Si hay video que enseñar; quién se ve lo dice [slide].
+    val clipAlpha by animateFloatAsState(
+        if (current && state.clipReady && state.clipAspect != null) 1f else 0f, tween(CLIP_FADE_MS), label = "clip",
+    )
     // Al cambiar de canción, la saliente se va con su último fotograma: se queda hasta fundirse.
     val clipFading by remember { derivedStateOf { clipAlpha > 0f } }
-    val fill by animateFloatAsState(if (state.immersive) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "imageFill")
     // El hueco cambia con las líneas del título: la canción saliente conserva el suyo.
-    var free by remember { mutableStateOf<Rect?>(null) }
-    if (current) free = geo.free
+    // Se lee solo en las capas: al entrar la letra cambia en cada fotograma.
+    val free = remember { arrayOfNulls<Rect>(1) }
+    val hole = {
+        if (current) free[0] = geo.free
+        free[0]?.let { it.copy(bottom = bottom(it.bottom)) }
+    }
+    // El ancho de la pantalla, en el cuadro sin ampliar: lo que recorre cada página.
+    val page = { lerpFloat(geo.width() * geo.width() / geo.side(), geo.width(), mix()) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -647,14 +765,14 @@ private fun Backdrop(
                 .aspectRatio(1f)
                 .graphicsLayer {
                     val m = mix()
-                    scaleX = lerpFloat(geo.side() / size.width * lerpFloat(1f, breath.coerceAtLeast(1f), fill), 1f, m)
+                    scaleX = lerpFloat(geo.side() / size.width * lerpFloat(1f, breath.coerceAtLeast(1f), fill()), 1f, m)
                     scaleY = scaleX
                     translationY = m * (geo.artBottom() - size.height / 2f - geo.rootSize.height / 2f)
                     clip = true
                 }
                 // Con la imagen entera, header y título ya están sobre el fondo: sin velo. En pantalla completa lo ponen los
                 // controles, para irse con ellos.
-                .fadeToBackground(background, mix) { if (landscape) 0f else fill },
+                .fadeToBackground(background, mix) { if (landscape) 0f else fill() },
             contentAlignment = Alignment.Center,
         ) {
             if ((current && state.clipReady) || clipFading) {
@@ -681,23 +799,37 @@ private fun Backdrop(
                             val cover = clipCover(
                                 size.width, size.height, bar, lerpFloat(root.width * px, box, m), lerpFloat(root.height * px, box, m),
                             )
-                            val hole = free
-                            val area = if (landscape) Rect(0f, 0f, box, root.height.toFloat()) else hole
-                            val f = if (area == null) 1f else lerpFloat(fill, 1f, m)
-                            val fit = if (area == null) cover else clipFit(size.width, size.height, bar, box, area.height) * px
+                            val hole = hole()
+                            val s = slide.value
+                            val area = if (landscape) {
+                                val full = Rect(0f, 0f, box, root.height.toFloat())
+                                if (hole == null) full else lerpRect(full, hole, lyrics())
+                            } else {
+                                hole?.copy(left = 0f, right = box)
+                            }
+                            val f = if (area == null) 1f else lerpFloat(fill(), 1f, m)
+                            val fit = if (area == null) cover else clipFit(size.width, size.height, bar, area.width, area.height) * px
                             scaleX = lerpFloat(fit, cover, f)
                             scaleY = scaleX
-                            if (area != null) translationY = (1f - f) * (area.center.y - geo.rootSize.height / 2f) * px
-                            alpha = if (f >= 1f) 1f else clipAlpha.coerceAtLeast(0.01f)
+                            fun centerOn(at: Rect) {
+                                translationX = (1f - f) * (at.center.x - box / 2f) * px
+                                translationY = (1f - f) * (at.center.y - root.height / 2f) * px
+                            }
+                            if (area != null) centerOn(area)
+                            alpha = if (f >= 1f) 1f else if (s > 0f) clipAlpha.coerceAtLeast(0.01f) else 0.01f
                             // En audio, una portada que no llena no lo taparía: se encoge detrás de ella. Sigue dibujándose
                             // (alpha nunca 0): si no, la TextureView deja de consumir fotogramas y alternar no sería inmediato.
-                            if (hole != null && f < 1f && clipAlpha == 0f) {
+                            if (hole != null && f < 1f && s == 0f) {
                                 scaleX = artworkScale(hole.width, hole.height, geo.side(), f) / 2f
                                 scaleY = scaleX
+                                centerOn(hole)
                             }
                             // Tampoco al verlo entero se enseñan las franjas: sobre el fondo se notaría el corte.
-                            shape = WithoutBars(bar)
-                            clip = bar > 0f
+                            val sliding = clipAlpha == 1f && s > 0f && s < 1f
+                            // Solo mientras se desliza: en reposo, en audio, espera detrás de la portada (fuera de pantalla se pararía).
+                            if (sliding) translationX += (1f - s) * page()
+                            shape = Window(bar, if (sliding) page() / scaleX else Float.POSITIVE_INFINITY)
+                            clip = bar > 0f || sliding
                         },
                 )
             }
@@ -709,15 +841,26 @@ private fun Backdrop(
                     placeholderUrl = song.shownThumbnail,
                     px = LocalWindowInfo.current.containerSize.let { maxOf(it.width, it.height, 1) },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        alpha = 1f - clipAlpha
-                        val area = free ?: return@graphicsLayer
-                        val f = lerpFloat(fill, 1f, mix())
-                        if (f >= 1f) return@graphicsLayer
+                        val s = slide.value
+                        val apart = clipAlpha == 1f // ya hay video al lado: se desliza; si no, se funde
+                        alpha = if (apart) (if (s < 1f) 1f else 0f) else 1f - clipAlpha * s
+                        translationX = (slide.tug - if (apart) s else 0f) * page()
+                        val area = hole()
+                        val f = if (area == null) 1f else lerpFloat(fill(), 1f, mix())
+                        if (area == null || f >= 1f) {
+                            // Llenando la pantalla es más ancha que ella: sin recortarla, al irse taparía el video.
+                            if (apart && s > 0f && s < 1f) {
+                                shape = Window(0f, page())
+                                clip = true
+                            }
+                            return@graphicsLayer
+                        }
                         val side = geo.side()
                         val gap = if (landscape) 0f else ART_GAP.toPx() // aire bajo el header; hacia el título ya lo hay
                         scaleX = artworkScale(area.width, area.height - gap, side, f) * lerpFloat(breath / PLAYING_SCALE, 1f, f)
                         scaleY = scaleX
                         val px = size.width / side
+                        translationX += (1f - f) * (area.center.x - geo.width() / 2f) * px
                         translationY = (1f - f) * (area.center.y + gap / 2f - geo.rootSize.height / 2f) * px
                         // El radio se ve de 24 dp aunque la capa esté escalada.
                         shape = RoundedCornerShape(24.dp.toPx() * (1f - f) * px / scaleX)
@@ -746,10 +889,15 @@ internal fun clipFit(width: Float, height: Float, bar: Float, maxWidth: Float, m
 internal fun artworkScale(width: Float, height: Float, side: Float, fill: Float): Float =
     lerpFloat(minOf(width, height) / side, 1f, fill)
 
-/** Rectángulo y no un trazado (GenericShape): recortar un video con un trazado cuesta una pasada más en cada fotograma. */
-private class WithoutBars(private val bar: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
-        Outline.Rectangle(Rect(0f, size.height * bar, size.width, size.height * (1f - bar)))
+/**
+ * Sin las franjas ([bar] del alto, arriba y abajo) y, centrado, no más ancho que [width].
+ * Rectángulo y no un trazado (GenericShape): recortar un video con un trazado cuesta una pasada más en cada fotograma.
+ */
+private class Window(private val bar: Float, private val width: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val side = ((size.width - width) / 2f).coerceAtLeast(0f)
+        return Outline.Rectangle(Rect(side, size.height * bar, size.width - side, size.height * (1f - bar)))
+    }
 }
 
 /** Lo que queda libre sobre la imagen: el doble toque que alterna el modo inmersivo (TalkBack tiene el botón del header) y, si el clip falla, el aviso. */
@@ -822,6 +970,11 @@ private fun Modifier.fadeToBackground(background: Color, mix: () -> Float, stren
 private const val PLAYING_SCALE = 1.04f
 private const val CLIP_FADE_MS = 300
 private const val TURN_FADE_MS = 250
+private const val LYRICS_MS = 400
+/** Lo que bajan los controles al dejar sitio a la letra. */
+private val LYRICS_SHIFT = 24.dp
+/** La letra empieza algo por encima del título: si es de dos líneas, apenas cabrían cuatro frases. */
+private val LYRICS_LIFT = 40.dp
 
 /**
  * Coloca [content] (un solo elemento) solo con [alpha] > 0 (así, invisible, no recibe toques) y lo funde con ella; leerla
@@ -841,7 +994,12 @@ internal fun FadePlaced(alpha: () -> Float, modifier: Modifier = Modifier, conte
 
 /** Título y artista a todo el ancho y, debajo, una fila: vistas y likes a la izquierda, [actions] a la derecha. */
 @Composable
-private fun SongInfo(song: Song, details: DetailsState, actions: @Composable (Song) -> Unit, modifier: Modifier = Modifier) {
+private fun SongInfo(
+    song: Song,
+    details: DetailsState,
+    actions: @Composable (Song) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier.fillMaxWidth()) {
         Text(
             text = song.title,
@@ -875,35 +1033,35 @@ private fun SongInfo(song: Song, details: DetailsState, actions: @Composable (So
 
 /** Vistas y likes, con los iconos a la medida de descargar y favorito, que van al lado. */
 @Composable
-internal fun SongStats(song: Song, ready: SongDetails?, modifier: Modifier = Modifier) {
+internal fun SongStats(song: Song, ready: SongDetails?, modifier: Modifier = Modifier, iconSize: Dp = 24.dp) {
     val views = ready?.viewCount?.takeIf { it >= 0 } ?: song.viewCount
     Box(modifier) {
         Row(Modifier.shrinkToFit(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            val style = MaterialTheme.typography.labelLarge
-            if (views >= 0) Stat(R.drawable.ic_views, R.plurals.views, views, style, 24.dp)
+            val style = if (iconSize < 24.dp) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge
+            if (views >= 0) Stat(R.drawable.ic_views, R.plurals.views, views, style, iconSize)
             // Los likes solo existen al abrir la canción: entran con un fundido cuando llegan.
             AnimatedVisibility(visible = ready != null && ready.likeCount >= 0, enter = fadeIn(tween(400))) {
-                Stat(R.drawable.ic_like, R.plurals.likes, ready?.likeCount ?: 0, style, 24.dp)
+                Stat(R.drawable.ic_like, R.plurals.likes, ready?.likeCount ?: 0, style, iconSize)
             }
         }
     }
 }
 
-/** Ocultar, inmersivo, audio/video (siempre centrado), pantalla completa y tema. */
+/** Ocultar, inmersivo, audio/video (siempre centrado), pantalla completa y letra (en pantalla completa, al revés). */
 @Composable
 private fun PlayerHeader(
     state: PlayerUiState,
     fullscreen: Boolean,
     landscape: Boolean,
-    darkTheme: Boolean,
     /** La de los dos modos de ver la imagen: inmersivo y pantalla completa. */
     modesAlpha: () -> Float,
     clipProgress: () -> Float?,
+    clipPosition: () -> Float,
     onBack: () -> Unit,
     onToggleImmersive: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    onToggleTheme: () -> Unit,
     onVideoModeSelected: (Boolean) -> Unit,
+    onToggleLyrics: () -> Unit,
 ) {
     // En horizontal, a los bordes: ni barra de estado ni franja de la cámara. Los iconos quedan alineados con la banda.
     val content = @Composable {
@@ -916,57 +1074,72 @@ private fun PlayerHeader(
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                FadePlaced(modesAlpha) { ImmersiveButton(state.immersive, onToggleImmersive) }
+                FadePlaced(modesAlpha) { ImmersiveButton(state.immersive, onToggleImmersive, small = landscape) }
             }
             ClipToggle(
                 state = state.clipButton,
                 video = state.videoMode,
+                position = clipPosition,
                 progress = clipProgress,
                 onSelect = onVideoModeSelected,
                 modifier = Modifier.align(Alignment.Center),
+                small = landscape,
             )
             Row(Modifier.align(Alignment.CenterEnd)) {
-                FadePlaced(modesAlpha) { FullscreenButton(fullscreen, onToggleFullscreen) }
-                ThemeToggleButton(darkTheme, onToggleTheme)
+                if (landscape) LyricsButton(state.lyricsShown, onToggleLyrics, small = true)
+                FadePlaced(modesAlpha) { FullscreenButton(fullscreen, onToggleFullscreen, small = landscape) }
+                if (!landscape) LyricsButton(state.lyricsShown, onToggleLyrics)
             }
         }
     }
     if (landscape) {
-        HeaderBar(Modifier.padding(horizontal = 12.dp), insets = WindowInsets(0)) { content() }
+        HeaderBar(Modifier.padding(horizontal = 12.dp), insets = WindowInsets(0), height = FullscreenHeaderHeight) { content() }
     } else {
         HeaderBar(Modifier.padding(horizontal = 8.dp)) { content() }
     }
 }
 
-/** Repetir, anterior, play, siguiente y avance automático. [compact]: en pantalla completa, juntos y más pequeños. */
+/** El reproductor en vertical, con la letra, y en pantalla completa. Lo que se toca mide al menos 48 dp en los tres. */
+private enum class ButtonsSize(val play: Dp, val playIcon: Dp, val skip: Dp, val skipIcon: Dp, val mode: Dp) {
+    LARGE(72.dp, 32.dp, 52.dp, 26.dp, 24.dp),
+    COMPACT(56.dp, 28.dp, 48.dp, 26.dp, 24.dp),
+    SMALL(40.dp, 22.dp, 34.dp, 20.dp, 20.dp),
+}
+
+/** Repetir, anterior, play, siguiente y avance automático. */
 @Composable
 private fun PlayerButtons(
     state: PlayerUiState,
-    compact: Boolean,
+    size: ButtonsSize,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onToggleRepeat: () -> Unit,
     onToggleAutoNext: () -> Unit,
 ) {
-    val skipSize = if (compact) 48.dp else 52.dp
     Row(
-        modifier = if (compact) Modifier else Modifier.fillMaxWidth(),
-        horizontalArrangement = if (compact) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
+        modifier = if (size == ButtonsSize.LARGE) Modifier.fillMaxWidth() else Modifier,
+        horizontalArrangement = when (size) {
+            ButtonsSize.LARGE -> Arrangement.SpaceBetween
+            ButtonsSize.COMPACT -> Arrangement.spacedBy(8.dp)
+            ButtonsSize.SMALL -> Arrangement.Start // los modos ya llevan aire alrededor; el play lo añade abajo
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, state.repeat, onToggleRepeat)
-        SkipButton(R.drawable.ic_skip_previous, R.string.player_previous, state.hasPrevious, size = skipSize, onClick = onPrevious)
-        PlayPauseButton(
-            isPlaying = state.isPlaying,
-            isLoading = state.isLoading && !state.isPlaying,
-            enabled = state.details !is DetailsState.Error,
-            onClick = onPlayPause,
-            size = if (compact) 56.dp else 72.dp,
-            iconSize = if (compact) 28.dp else 32.dp,
-        )
-        SkipButton(R.drawable.ic_skip_next, R.string.player_next, state.hasNext, size = skipSize, onClick = onNext)
-        ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, state.autoNext, onToggleAutoNext, enabled = state.canAutoNext)
+        ModeToggle(R.drawable.ic_repeat, R.string.player_repeat, state.repeat, onToggleRepeat, iconSize = size.mode)
+        SkipButton(R.drawable.ic_skip_previous, R.string.player_previous, state.hasPrevious, size.skip, size.skipIcon, onClick = onPrevious)
+        Box(Modifier.padding(horizontal = if (size == ButtonsSize.SMALL) 16.dp else 0.dp)) {
+            PlayPauseButton(
+                isPlaying = state.isPlaying,
+                isLoading = state.isLoading && !state.isPlaying,
+                enabled = state.details !is DetailsState.Error,
+                onClick = onPlayPause,
+                size = size.play,
+                iconSize = size.playIcon,
+            )
+        }
+        SkipButton(R.drawable.ic_skip_next, R.string.player_next, state.hasNext, size.skip, size.skipIcon, onClick = onNext)
+        ModeToggle(R.drawable.ic_auto_next, R.string.player_auto_next, state.autoNext, onToggleAutoNext, enabled = state.canAutoNext, iconSize = size.mode)
     }
 }
 
@@ -1060,12 +1233,20 @@ private fun PlayerScreenMixPreview() = PlayerScreenPreview(darkTheme = true, mix
 @Composable
 private fun PlayerScreenFullscreenPreview() = PlayerScreenPreview(darkTheme = true, mix = 0f, landscape = true)
 
+@Preview(name = "Pantalla completa · letra", widthDp = 800, heightDp = 360)
+@Composable
+private fun PlayerScreenFullscreenLyricsPreview() = PlayerScreenPreview(darkTheme = true, mix = 0f, landscape = true, lyricsShown = true)
+
+@Preview(name = "Pantalla completa · letra, pantalla pequeña", widthDp = 640, heightDp = 360)
+@Composable
+private fun PlayerScreenFullscreenLyricsSmallPreview() = PlayerScreenPreview(darkTheme = true, mix = 0f, landscape = true, lyricsShown = true)
+
 @Preview(name = "Pantalla completa · lista del mix", widthDp = 800, heightDp = 360)
 @Composable
 private fun PlayerScreenFullscreenMixPreview() = PlayerScreenPreview(darkTheme = false, mix = 2f, landscape = true)
 
 @Composable
-private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boolean = false) {
+private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boolean = false, lyricsShown: Boolean = false) {
     val seed = Song("seed", "De música ligera", "Soda Stereo", 212, viewCount = 389_000_000)
     val state = PlayerUiState(
         song = seed,
@@ -1083,6 +1264,8 @@ private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boole
         mixSeedTitle = seed.title,
         mixLoading = true,
         clipButton = ClipButtonState.AVAILABLE,
+        lyricsShown = lyricsShown,
+        lyrics = LyricsState.Ready(Lyrics(List(20) { LyricLine(it * 10_000L, "Una frase de ejemplo, la número $it") }, synced = true)),
     )
     LiroTheme(darkTheme = darkTheme) {
         PlayerScreen(
@@ -1098,7 +1281,6 @@ private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boole
             fullscreen = landscape,
             landscape = landscape,
             onBack = {},
-            onToggleTheme = {},
             onPlayPause = {},
             onPrevious = {},
             onNext = {},
@@ -1108,9 +1290,9 @@ private fun PlayerScreenPreview(darkTheme: Boolean, mix: Float, landscape: Boole
             onRetry = {},
             onToggleMiniCompact = {},
             onClose = {},
-            songActions = {
-                DownloadControls(DownloadState.Downloading(0.6f), armed = false, onDownloadClick = {}, onCancelClick = {})
-                FavoriteButton(favorite = true, onClick = {}, iconSize = 24.dp)
+            songActions = { _, iconSize ->
+                DownloadControls(DownloadState.Downloading(0.6f), armed = false, onDownloadClick = {}, onCancelClick = {}, iconSize = iconSize)
+                FavoriteButton(favorite = true, onClick = {}, iconSize = iconSize)
             },
         )
     }

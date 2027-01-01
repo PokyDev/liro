@@ -24,4 +24,9 @@ data class SongEntity(
     val downloadedAt: Long,
     /** Carpeta de la Biblioteca donde está; 0 = la raíz. Lo descargado cae en la raíz. */
     @ColumnInfo(defaultValue = "0") val folderId: Long = 0,
+    /**
+     * Su sitio en la Biblioteca, de menor a mayor. Nace como la fecha de descarga (lo nuevo cae al final) y solo cambia si el
+     * usuario la mueve. Es única en toda la Biblioteca: cada carpeta enseña las suyas en este orden.
+     */
+    @ColumnInfo(defaultValue = "0") val position: Long = downloadedAt,
 )

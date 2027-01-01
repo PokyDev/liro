@@ -47,16 +47,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -67,7 +61,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -88,6 +81,8 @@ import com.liro.ui.components.RefreshIndicator
 import com.liro.ui.components.SelectableRow
 import com.liro.ui.components.SelectedMark
 import com.liro.ui.components.SongItem
+import com.liro.ui.components.rememberReorderState
+import com.liro.ui.components.reorderActions
 import com.liro.ui.theme.LiroTheme
 
 /** Margen horizontal: cabecera y filas alineadas, como en la Biblioteca. */
@@ -96,12 +91,12 @@ private val EdgePadding = 16.dp
 /**
  * Lo que te gusta, esté descargado o no (la Biblioteca es lo que tienes en el teléfono). Arriba, fija, [FavoritesHero]
  * para escuchar y para tenerlas sin datos. Debajo, si hay alguna, la sección de listas y, tras un divisor, las favoritas
- * (la más reciente primero), cada una con su corazón y una marca pequeña si suena sin conexión.
+ * (en el orden del usuario; las nuevas al final), cada una con su corazón y una marca pequeña si suena sin conexión.
  * Mantener pulsada una fila la marca; con algo marcado, un toque marca o desmarca, y lo que se hace con ello está en el ⋮.
  * Si tras la pulsación larga el dedo se mueve, lo marcado se arrastra: soltarlo sobre una lista lo añade (las canciones
  * siguen siendo favoritas y pueden estar en varias listas).
- * Dentro de una lista (eje compartido X, como las carpetas) el orden es suyo: arrastrar una fila la cambia de puesto y
- * las demás se apartan; al soltar se guarda.
+ * Arrastrar una sola canción también la cambia de puesto, aquí y dentro de una lista (eje compartido X, como las carpetas):
+ * las demás se apartan y al soltar se guarda. Soltada sobre una lista, conserva su puesto.
  */
 @OptIn(ExperimentalMaterial3Api::class) // PullToRefreshBox
 @Composable
@@ -114,6 +109,8 @@ fun FavoritesScreen(
     downloadArmed: Boolean,
     /** Reproducir [list] desde [index], en su orden. */
     onPlay: (list: List<Song>, index: Int) -> Unit,
+    /** Reproducir la lista barajada: su orden no cambia. */
+    onShuffle: (List<Song>) -> Unit,
     onMix: (List<Song>) -> Unit,
     onDownloadMissing: (List<Song>) -> Unit,
     onToggleSelected: (Song) -> Unit,
@@ -122,7 +119,6 @@ fun FavoritesScreen(
     onStartDrag: (Song) -> Unit,
     onAddSelected: (Long) -> Unit,
     onReorder: (List<String>) -> Unit,
-    onMoveBy: (Song, Int) -> Unit,
     onClearSelection: () -> Unit,
     onRefresh: () -> Unit,
     onToggleHero: () -> Unit,
@@ -135,43 +131,25 @@ fun FavoritesScreen(
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val local = remember(downloaded) { downloaded.orEmpty().associateBy { it.url } }
-    val currentState by rememberUpdatedState(state)
-    // Dónde se puede soltar (listas) y dónde está cada fila (para reordenar), en coordenadas de la raíz.
+    // Dónde se puede soltar, en coordenadas de la raíz.
     val playlistBounds = remember { mutableStateMapOf<Long, Rect>() }
-    val rowBounds = remember { mutableStateMapOf<String, Rect>() }
-    // Reordenando dentro de una lista: la fila que se lleva y el orden provisional, que se guarda al soltar.
-    var reordering by remember { mutableStateOf<String?>(null) }
-    val order = remember { mutableStateListOf<String>() }
+    // Arrastrando una sola canción, también se cambia su puesto.
+    val reorder = rememberReorderState()
 
     val findTarget: (Offset) -> Long? = { p ->
-        when {
-            p !in drag.listBounds -> null
-            reordering != null -> rowBounds.entries
-                .firstOrNull { (_, rect) -> p.y >= rect.top && p.y < rect.bottom }
-                ?.let { (url, _) -> order.indexOf(url).takeIf { it >= 0 }?.toLong() }
-            else -> playlistBounds.entries.firstOrNull { (_, rect) -> p in rect }?.key
-        }
-    }
-    // La fila que se lleva ocupa el puesto bajo el dedo: las demás se apartan (animateItem).
-    LaunchedEffect(drag) {
-        snapshotFlow { drag.target }.collect { target ->
-            val url = reordering ?: return@collect
-            val from = order.indexOf(url)
-            val to = target?.toInt() ?: return@collect
-            if (from >= 0 && to in order.indices && from != to) order.add(to, order.removeAt(from))
+        if (p !in drag.listBounds) {
+            null
+        } else {
+            playlistBounds.entries.firstOrNull { (_, rect) -> p in rect }?.key.also { if (it == null) reorder.dragTo(p) }
         }
     }
     val onDrop: (Long?) -> Unit = { target ->
-        val url = reordering
-        if (url != null) {
-            reordering = null
-            val before = currentState.visibleSongs.orEmpty().map { it.url }
-            if (order.toList() != before) {
-                onReorder(order.toList())
-                onClearSelection() // se movió: era para reordenar, no para marcarla
-            }
-        } else if (target != null) {
+        val order = reorder.finish()
+        if (target != null) {
             onAddSelected(target)
+        } else if (order != null) {
+            onReorder(order)
+            onClearSelection() // se movió: era para reordenar, no para marcarla
         }
     }
 
@@ -179,7 +157,7 @@ fun FavoritesScreen(
         state = drag,
         findTarget = findTarget,
         onDrop = onDrop,
-        badge = { DragBadge(count = if (reordering != null) 1 else state.selectedUrls.size, icon = R.drawable.ic_nav_favorites) },
+        badge = { DragBadge(count = if (reorder.key != null) 1 else state.selectedUrls.size, icon = R.drawable.ic_nav_favorites) },
         modifier = modifier,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -211,7 +189,7 @@ fun FavoritesScreen(
                     expanded = state.heroExpanded,
                     onToggle = onToggleHero,
                     onPlay = { onPlay(shown, 0) },
-                    onShuffle = { onPlay(shown.shuffled(), 0) },
+                    onShuffle = { onShuffle(shown) },
                     onMix = { onMix(shown) },
                     onDownloadMissing = { onDownloadMissing(missing) },
                     modifier = Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp),
@@ -239,12 +217,7 @@ fun FavoritesScreen(
                     // La lista de esa vista (no la abierta): la saliente conserva la suya mientras se va.
                     val playlists = if (playlistId == null) state.playlists else emptyList()
                     val base = (if (playlistId == null) state.songs else state.playlistSongs[playlistId]).orEmpty()
-                    val songs = if (reordering != null && playlistId == playlist?.id) {
-                        val byUrl = base.associateBy { it.url }
-                        order.mapNotNull { byUrl[it] }
-                    } else {
-                        base
-                    }
+                    val songs = if (playlistId == playlist?.id) reorder.sorted(base) { it.url } else base
                     val listState = rememberLazyListState()
                     if (playlistId == playlist?.id) SideEffect { drag.list = listState }
                     Crossfade(targetState = songs.isEmpty() && playlists.isEmpty(), animationSpec = tween(250), label = "favoritesEmpty") { empty ->
@@ -289,7 +262,7 @@ fun FavoritesScreen(
                                             onClick = { if (state.isSelecting) onTogglePlaylistSelected(item) else onOpenPlaylist(item) },
                                             iconOverlay = { SelectedMark(selected, colors.inverseSurface, colors.inverseOnSurface) },
                                             edgePadding = EdgePadding,
-                                            highlighted = drag.target == item.id && reordering == null,
+                                            highlighted = drag.target == item.id,
                                         )
                                     }
                                 }
@@ -304,30 +277,23 @@ fun FavoritesScreen(
                                 itemsIndexed(songs, key = { _, it -> it.url }) { index, song ->
                                     val shownSong = local[song.url] ?: song
                                     val selected = song.url in state.selectedUrls
-                                    DisposableEffect(song.url) { onDispose { rowBounds.remove(song.url) } }
-                                    val moveUp = stringResource(R.string.playlist_move_up)
-                                    val moveDown = stringResource(R.string.playlist_move_down)
+                                    DisposableEffect(song.url) { onDispose { reorder.forget(song.url) } }
                                     SelectableRow(
                                         selected = selected,
                                         selecting = state.isSelecting,
                                         onToggle = { onToggleSelected(song) },
                                         onLongPress = { position ->
+                                            // Con otras marcadas se arrastran todas, y solo a una lista.
+                                            val alone = (state.selectedUrls - song.url).isEmpty()
                                             onStartDrag(song)
-                                            if (playlistId != null) {
-                                                order.clear()
-                                                order.addAll(songs.map { it.url })
-                                                reordering = song.url
-                                            }
+                                            if (alone || playlistId != null) reorder.start(song.url, songs.map { it.url })
                                             drag.start(position)
                                         },
-                                        dimmed = { drag.active && if (reordering != null) reordering == song.url else selected },
-                                        actions = if (playlistId == null) emptyList() else listOfNotNull(
-                                            CustomAccessibilityAction(moveUp) { onMoveBy(song, -1); true }.takeIf { index > 0 },
-                                            CustomAccessibilityAction(moveDown) { onMoveBy(song, 1); true }.takeIf { index < songs.lastIndex },
-                                        ),
+                                        dimmed = { drag.active && if (reorder.key != null) reorder.key == song.url else selected },
+                                        actions = reorderActions(songs.map { it.url }, index, onReorder),
                                         modifier = Modifier
                                             .animateItem()
-                                            .onGloballyPositioned { rowBounds[song.url] = it.boundsInRoot() }
+                                            .onGloballyPositioned { reorder.place(song.url, it.boundsInRoot()) }
                                             .semantics { if (state.isSelecting) this.selected = selected },
                                     ) {
                                         SongItem(
@@ -460,8 +426,8 @@ private fun FavoritesScreenPreview() {
                 downloads = mapOf("url0" to DownloadState.Done, "url2" to DownloadState.Done),
                 downloaded = null,
                 downloadArmed = false,
-                onPlay = { _, _ -> }, onMix = {}, onDownloadMissing = {}, onToggleSelected = {}, onTogglePlaylistSelected = {},
-                onOpenPlaylist = {}, onStartDrag = {}, onAddSelected = {}, onReorder = {}, onMoveBy = { _, _ -> },
+                onPlay = { _, _ -> }, onShuffle = {}, onMix = {}, onDownloadMissing = {}, onToggleSelected = {}, onTogglePlaylistSelected = {},
+                onOpenPlaylist = {}, onStartDrag = {}, onAddSelected = {}, onReorder = {},
                 onClearSelection = {}, onRefresh = {}, onToggleHero = {},
             )
         }
@@ -476,8 +442,8 @@ private fun FavoritesScreenEmptyPreview() {
             FavoritesScreen(
                 state = FavoritesUiState(songs = emptyList()),
                 downloads = emptyMap(), downloaded = null, downloadArmed = false,
-                onPlay = { _, _ -> }, onMix = {}, onDownloadMissing = {}, onToggleSelected = {}, onTogglePlaylistSelected = {},
-                onOpenPlaylist = {}, onStartDrag = {}, onAddSelected = {}, onReorder = {}, onMoveBy = { _, _ -> },
+                onPlay = { _, _ -> }, onShuffle = {}, onMix = {}, onDownloadMissing = {}, onToggleSelected = {}, onTogglePlaylistSelected = {},
+                onOpenPlaylist = {}, onStartDrag = {}, onAddSelected = {}, onReorder = {},
                 onClearSelection = {}, onRefresh = {}, onToggleHero = {},
             )
         }

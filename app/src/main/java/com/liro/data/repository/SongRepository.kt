@@ -27,6 +27,9 @@ open class SongRepository @Inject constructor(
         return SongPage(songs, next?.let { more -> { more().rememberKind(isVideo) } })
     }
 
+    /** YouTube bloqueó la conexión: ver [YoutubeDataSource.blocked]. */
+    val blocked: Boolean get() = youtube.blocked
+
     open suspend fun getDetails(songUrl: String): SongDetails = youtube.getDetails(songUrl)
 
     open suspend fun searchAlternatives(query: String): List<Song> = youtube.searchAlternatives(query)
